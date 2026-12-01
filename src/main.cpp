@@ -112,7 +112,8 @@ struct BoardConfig {
   int pollMinutes;       // API-Abrufintervall (Minuten)
   int brightness;        // 10..255
   bool codeshareMarquee; // false = Operating Only, true = Smooth Marquee
-  String timezone;       // POSIX Zeitzone (Standard CET/CEST fuer Deutschland)
+  String timezone;       // POSIX Zeitzone (wird automatisch aus dem Flughafen ermittelt, Standard CET/CEST)
+  String tzIata;         // Flughafen, fuer den timezone ermittelt wurde
 } cfg;
 
 struct FlightEntry {
@@ -217,8 +218,38 @@ const CityMap CITY_LOOKUP[] = {
     {"PRG", "PRAGUE"}, {"BUD", "BUDAPEST"}, {"OTP", "BUCHAREST"}, {"SOF", "SOFIA"},
     {"ZAG", "ZAGREB"}, {"SPU", "SPLIT"}, {"DBV", "DUBROVNIK"}, {"BEG", "BELGRADE"},
     {"IST", "ISTANBUL"}, {"SAW", "ISTANBUL"}, {"AYT", "ANTALYA"}, {"ADB", "IZMIR"},
-    {"DXB", "DUBAI"}, {"DOH", "DOHA"}, {"HRG", "HURGHADA"}, {"JFK", "NEW YORK"},
-    {"EWR", "NEWARK"}, {"YYZ", "TORONTO"}, {"SIN", "SINGAPORE"}, {"HND", "TOKYO"}};
+    {"DXB", "DUBAI"}, {"DOH", "DOHA"}, {"HRG", "HURGHADA"}, {"JFK", "NEW YORK JFK"},
+    {"LGA", "NEW YORK LGA"}, {"EWR", "NEWARK"}, {"YYZ", "TORONTO"}, {"SIN", "SINGAPORE"}, {"HND", "TOKYO HANEDA"},
+    {"NRT", "TOKYO NARITA"}, {"KIX", "OSAKA"}, {"ITM", "OSAKA ITAMI"}, {"ICN", "SEOUL"}, {"GMP", "SEOUL GIMPO"},
+    {"PEK", "BEIJING"}, {"PKX", "BEIJING DAXING"}, {"PVG", "SHANGHAI"}, {"SHA", "SHANGHAI HONGQIAO"}, {"CAN", "GUANGZHOU"},
+    {"SZX", "SHENZHEN"}, {"CTU", "CHENGDU"}, {"HGH", "HANGZHOU"}, {"XIY", "XIAN"}, {"CKG", "CHONGQING"},
+    {"HKG", "HONG KONG"}, {"MFM", "MACAU"}, {"TPE", "TAIPEI"}, {"TSA", "TAIPEI SONGSHAN"}, {"BKK", "BANGKOK"},
+    {"DMK", "BANGKOK DON MUEANG"}, {"HKT", "PHUKET"}, {"CNX", "CHIANG MAI"}, {"USM", "KOH SAMUI"}, {"KUL", "KUALA LUMPUR"},
+    {"PEN", "PENANG"}, {"CGK", "JAKARTA"}, {"DPS", "BALI"}, {"SUB", "SURABAYA"}, {"MNL", "MANILA"},
+    {"CEB", "CEBU"}, {"SGN", "HO CHI MINH CITY"}, {"HAN", "HANOI"}, {"DAD", "DA NANG"}, {"REP", "SIEM REAP"},
+    {"PNH", "PHNOM PENH"}, {"RGN", "YANGON"}, {"DEL", "DELHI"}, {"BOM", "MUMBAI"}, {"BLR", "BANGALORE"},
+    {"MAA", "CHENNAI"}, {"HYD", "HYDERABAD"}, {"CCU", "KOLKATA"}, {"GOI", "GOA"}, {"CMB", "COLOMBO"},
+    {"MLE", "MALE"}, {"KTM", "KATHMANDU"}, {"DAC", "DHAKA"}, {"KHI", "KARACHI"}, {"LHE", "LAHORE"},
+    {"ISB", "ISLAMABAD"}, {"AUH", "ABU DHABI"}, {"SHJ", "SHARJAH"}, {"MCT", "MUSCAT"}, {"BAH", "BAHRAIN"},
+    {"KWI", "KUWAIT"}, {"JED", "JEDDAH"}, {"RUH", "RIYADH"}, {"AMM", "AMMAN"}, {"TLV", "TEL AVIV"},
+    {"BEY", "BEIRUT"}, {"IKA", "TEHRAN"}, {"TBS", "TBILISI"}, {"EVN", "YEREVAN"}, {"GYD", "BAKU"},
+    {"TAS", "TASHKENT"}, {"ALA", "ALMATY"}, {"SVO", "MOSCOW"}, {"DME", "MOSCOW"}, {"LED", "SAINT PETERSBURG"},
+    {"KBP", "KYIV"}, {"CAI", "CAIRO"}, {"SSH", "SHARM EL SHEIKH"}, {"CMN", "CASABLANCA"}, {"RAK", "MARRAKECH"},
+    {"TUN", "TUNIS"}, {"ALG", "ALGIERS"}, {"LOS", "LAGOS"}, {"ACC", "ACCRA"}, {"ADD", "ADDIS ABABA"},
+    {"NBO", "NAIROBI"}, {"DAR", "DAR ES SALAAM"}, {"JNB", "JOHANNESBURG"}, {"CPT", "CAPE TOWN"}, {"MRU", "MAURITIUS"},
+    {"ACE", "LANZAROTE"}, {"FUE", "FUERTEVENTURA"}, {"SPC", "LA PALMA"}, {"TFN", "TENERIFE NORTH"}, {"MAH", "MENORCA"},
+    {"SVQ", "SEVILLE"}, {"BIO", "BILBAO"}, {"FNC", "MADEIRA"}, {"PDL", "AZORES"}, {"KGS", "KOS"},
+    {"CFU", "CORFU"}, {"JTR", "SANTORINI"}, {"JMK", "MYKONOS"}, {"CHQ", "CHANIA"}, {"BRI", "BARI"},
+    {"PMO", "PALERMO"}, {"FLR", "FLORENCE"}, {"TRN", "TURIN"}, {"PSA", "PISA"}, {"OLB", "OLBIA"},
+    {"TIV", "TIVAT"}, {"TIA", "TIRANA"}, {"SKP", "SKOPJE"}, {"SJJ", "SARAJEVO"}, {"LJU", "LJUBLJANA"},
+    {"TRD", "TRONDHEIM"}, {"SVG", "STAVANGER"}, {"TOS", "TROMSO"}, {"AAR", "AARHUS"}, {"MMX", "MALMO"},
+    {"LAX", "LOS ANGELES"}, {"SFO", "SAN FRANCISCO"}, {"ORD", "CHICAGO"}, {"ATL", "ATLANTA"}, {"MIA", "MIAMI"},
+    {"BOS", "BOSTON"}, {"IAD", "WASHINGTON DULLES"}, {"DCA", "WASHINGTON REAGAN"}, {"DFW", "DALLAS"}, {"IAH", "HOUSTON"},
+    {"SEA", "SEATTLE"}, {"LAS", "LAS VEGAS"}, {"MCO", "ORLANDO"}, {"PHL", "PHILADELPHIA"}, {"DEN", "DENVER"},
+    {"YVR", "VANCOUVER"}, {"YUL", "MONTREAL"}, {"MEX", "MEXICO CITY"}, {"CUN", "CANCUN"}, {"PTY", "PANAMA CITY"},
+    {"BOG", "BOGOTA"}, {"LIM", "LIMA"}, {"SCL", "SANTIAGO"}, {"GRU", "SAO PAULO"}, {"GIG", "RIO DE JANEIRO"},
+    {"EZE", "BUENOS AIRES"}, {"HAV", "HAVANA"}, {"PUJ", "PUNTA CANA"}, {"SYD", "SYDNEY"}, {"MEL", "MELBOURNE"},
+    {"BNE", "BRISBANE"}, {"PER", "PERTH"}, {"AKL", "AUCKLAND"}};
 
 // Unbekannte Flughaefen werden per AirLabs /airports nachgeschlagen und dauerhaft im NVM gemerkt
 #define MAX_PENDING_CITIES 4
@@ -230,7 +261,7 @@ int failedCityCount = 0;
 
 static bool lookupCachedCity(const String &code, String &out) {
   Preferences cityPrefs;
-  if (!cityPrefs.begin("airport_city", false)) return false;
+  if (!cityPrefs.begin("airport_city_v3", false)) return false;
   out = cityPrefs.isKey(code.c_str()) ? cityPrefs.getString(code.c_str(), "") : String("");
   cityPrefs.end();
   return out.length() > 0;
@@ -279,8 +310,17 @@ void loadConfig() {
   cfg.brightness = prefs.getInt("bright", 90);
   cfg.codeshareMarquee = prefs.getBool("cs_marq", false);
   cfg.timezone = prefs.getString("tz", "CET-1CEST,M3.5.0,M10.5.0/3");
+  cfg.tzIata = prefs.getString("tz_iata", "");
   prefs.end();
 
+  // Alte Namenscaches (enthielten ungekuerzte Flughafennamen) werden nicht mehr genutzt
+  for (const char *oldNs : {"airport_city", "airport_city_v2"}) {
+    Preferences oldCityCache;
+    if (oldCityCache.begin(oldNs, false)) {
+      oldCityCache.clear();
+      oldCityCache.end();
+    }
+  }
 }
 
 void saveConfig() {
@@ -789,19 +829,194 @@ void markAirborneDepartures() {
   Serial.printf("AirLabs flights: %d Maschinen in der Luft, %d Abfluege als gestartet erkannt\n", (int)doc["response"].size(), marked);
 }
 
-// Holt die Klarnamen der in resolveCityName() vorgemerkten Flughaefen und speichert sie im NVM.
-// Laeuft erst nach den Flugplan-Abrufen, damit nie zwei TLS-Verbindungen gleichzeitig offen sind.
+// Entfernt Zusaetze wie "International"/"Airport" aus Flughafennamen ("Shanghai Pudong International" -> "SHANGHAI PUDONG").
 static String sanitizeCityName(const char *raw) {
-  String out;
-  for (const char *p = raw; p && *p && out.length() < 24; p++) {
+  String up;
+  for (const char *p = raw; p && *p; p++) {
     unsigned char ch = (unsigned char)*p;
     if (ch >= 128) continue; // der 5x7-Font kennt nur ASCII
-    out += (char)toupper(ch);
+    up += (char)toupper(ch);
+  }
+  static const char *const GENERIC[] = {"AIRPORT", "INTERNATIONAL", "INTL", "INT'L", "REGIONAL", "MUNICIPAL", "DOMESTIC", "AIRFIELD"};
+  String out;
+  int start = 0;
+  while (start < (int)up.length()) {
+    int end = up.indexOf(' ', start);
+    if (end < 0) end = up.length();
+    String word = up.substring(start, end);
+    bool generic = word.length() == 0;
+    for (const char *g : GENERIC) {
+      if (word == g) generic = true;
+    }
+    if (!generic) {
+      if (out.length() > 0) out += ' ';
+      out += word;
+    }
+    start = end + 1;
+  }
+  // Mehrere Woerter: meist ist nur die Stadt noetig ("Shanghai Pudong" -> "SHANGHAI"). Staedte aus zwei
+  // Woertern ("Hong Kong", "Los Angeles", ...) behalten ihr zweites Wort.
+  static const char *const TWO_WORD_PREFIX[] = {"HONG", "KUALA", "ABU", "LOS", "SAN", "SANTA", "NEW", "SAO", "RIO", "BUENOS", "TEL", "HO",
+                                                "DAR", "ADDIS", "CAPE", "PORT", "ST", "SAINT", "EL", "LA", "LAS", "PUNTA", "SIEM", "PHNOM",
+                                                "DA", "KOH", "CHIANG", "MEXICO", "PALMA", "GRAN", "SALT", "SOUTH", "NORTH", "WEST", "EAST"};
+  int firstSpace = out.indexOf(' ');
+  if (firstSpace > 0) {
+    String first = out.substring(0, firstSpace);
+    bool twoWord = false;
+    for (const char *p : TWO_WORD_PREFIX) {
+      if (first == p) twoWord = true;
+    }
+    int secondSpace = twoWord ? out.indexOf(' ', firstSpace + 1) : firstSpace;
+    out = secondSpace > 0 ? out.substring(0, secondSpace) : out;
   }
   out.trim();
-  if (out.endsWith(" AIRPORT")) out.remove(out.length() - 8);
+  if (out.length() > 24) out = out.substring(0, 24);
   return out;
 }
+
+static String airlabsGetBody(const String &url) {
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.useHTTP10(true);
+  http.setTimeout(8000);
+  String body;
+  if (http.begin(client, url) && http.GET() == HTTP_CODE_OK) body = http.getString();
+  http.end();
+  return body;
+}
+
+// Liefert das erste Objekt einer AirLabs-Antwort (mit oder ohne "response"-Huelle) in doc
+static JsonObject firstResponseObject(JsonDocument &doc) {
+  JsonArray arr = doc["response"].as<JsonArray>();
+  if (arr.isNull()) arr = doc.as<JsonArray>();
+  return arr[0];
+}
+
+// Stammdaten eines Flughafens (/airports). Der Free-Tarif liefert nur Name, Koordinaten und Laendercode.
+static bool fetchAirportInfo(const String &code, String &city, String &name, String &countryCode, float &lat, float &lng) {
+  String key = cfg.apiKey;
+  key.trim();
+  if (key.length() < 10) return false;
+  String body = airlabsGetBody("https://airlabs.co/api/v9/airports?iata_code=" + code + "&api_key=" + key + "&_fields=city,name,country_code,lat,lng");
+  if (body.length() == 0) return false;
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
+  DynamicJsonDocument doc(2048);
+#endif
+  if (deserializeJson(doc, body)) return false;
+  JsonObject o = firstResponseObject(doc);
+  if (o.isNull()) return false;
+  city = String(o["city"] | "");
+  name = String(o["name"] | "");
+  countryCode = String(o["country_code"] | "");
+  lat = o["lat"] | 0.0f;
+  lng = o["lng"] | 0.0f;
+  return true;
+}
+
+// Laender-Code (+ Koordinaten bei Laendern mit mehreren Zeitzonen) -> POSIX-TZ-String.
+// AirLabs liefert im Free-Tarif weder Zeitzone noch UTC-Zeiten, nur Ortszeit-Texte.
+struct CountryTz {
+  const char *cc;
+  const char *posix;
+};
+#define TZ_EU_CET "CET-1CEST,M3.5.0,M10.5.0/3"
+#define TZ_EU_EET "EET-2EEST,M3.5.0/3,M10.5.0/4"
+const CountryTz COUNTRY_TZ[] = {
+    {"DE", TZ_EU_CET}, {"FR", TZ_EU_CET}, {"ES", TZ_EU_CET}, {"IT", TZ_EU_CET}, {"NL", TZ_EU_CET}, {"BE", TZ_EU_CET}, {"AT", TZ_EU_CET},
+    {"CH", TZ_EU_CET}, {"LI", TZ_EU_CET}, {"SE", TZ_EU_CET}, {"NO", TZ_EU_CET}, {"DK", TZ_EU_CET}, {"CZ", TZ_EU_CET}, {"SK", TZ_EU_CET},
+    {"PL", TZ_EU_CET}, {"HU", TZ_EU_CET}, {"RS", TZ_EU_CET}, {"HR", TZ_EU_CET}, {"SI", TZ_EU_CET}, {"BA", TZ_EU_CET}, {"MK", TZ_EU_CET},
+    {"AL", TZ_EU_CET}, {"ME", TZ_EU_CET}, {"XK", TZ_EU_CET}, {"LU", TZ_EU_CET}, {"MT", TZ_EU_CET}, {"MC", TZ_EU_CET}, {"AD", TZ_EU_CET},
+    {"SM", TZ_EU_CET}, {"VA", TZ_EU_CET}, {"DZ", "CET-1"}, {"TN", "CET-1"},
+    {"GB", "GMT0BST,M3.5.0/1,M10.5.0"}, {"IE", "GMT0IST,M3.5.0/1,M10.5.0"}, {"PT", "WET0WEST,M3.5.0/1,M10.5.0"}, {"IS", "GMT0"},
+    {"GR", TZ_EU_EET}, {"FI", TZ_EU_EET}, {"UA", TZ_EU_EET}, {"RO", TZ_EU_EET}, {"BG", TZ_EU_EET}, {"LV", TZ_EU_EET}, {"LT", TZ_EU_EET},
+    {"EE", TZ_EU_EET}, {"CY", TZ_EU_EET}, {"MD", TZ_EU_EET}, {"LY", "EET-2"}, {"EG", "EET-2EEST,M4.5.5/0,M10.5.4/24"},
+    {"TR", "<+03>-3"}, {"BY", "<+03>-3"}, {"SA", "<+03>-3"}, {"KW", "<+03>-3"}, {"QA", "<+03>-3"}, {"BH", "<+03>-3"}, {"IQ", "<+03>-3"},
+    {"JO", "<+03>-3"}, {"SY", "<+03>-3"}, {"YE", "<+03>-3"}, {"IL", "IST-2IDT,M3.4.4/26,M10.5.0"}, {"LB", "EET-2EEST,M3.5.0/0,M10.5.0/0"},
+    {"IR", "<+0330>-3:30"}, {"AE", "<+04>-4"}, {"OM", "<+04>-4"}, {"AZ", "<+04>-4"}, {"GE", "<+04>-4"}, {"AM", "<+04>-4"},
+    {"MU", "<+04>-4"}, {"SC", "<+04>-4"}, {"RE", "<+04>-4"}, {"AF", "<+0430>-4:30"}, {"UZ", "<+05>-5"}, {"TJ", "<+05>-5"},
+    {"TM", "<+05>-5"}, {"KZ", "<+05>-5"}, {"MV", "<+05>-5"}, {"PK", "PKT-5"}, {"IN", "IST-5:30"}, {"LK", "<+0530>-5:30"},
+    {"NP", "<+0545>-5:45"}, {"BD", "<+06>-6"}, {"BT", "<+06>-6"}, {"KG", "<+06>-6"}, {"MM", "<+0630>-6:30"}, {"TH", "<+07>-7"},
+    {"VN", "<+07>-7"}, {"KH", "<+07>-7"}, {"LA", "<+07>-7"}, {"MY", "<+08>-8"}, {"SG", "<+08>-8"}, {"BN", "<+08>-8"},
+    {"MN", "<+08>-8"}, {"CN", "CST-8"}, {"TW", "CST-8"}, {"MO", "CST-8"}, {"HK", "HKT-8"}, {"PH", "PST-8"},
+    {"KR", "KST-9"}, {"KP", "KST-9"}, {"JP", "JST-9"}, {"GU", "ChST-10"}, {"PG", "<+10>-10"}, {"NZ", "NZST-12NZDT,M9.5.0,M4.1.0/3"},
+    {"FJ", "<+12>-12"}, {"ZA", "SAST-2"}, {"LS", "SAST-2"}, {"SZ", "SAST-2"}, {"KE", "EAT-3"}, {"ET", "EAT-3"}, {"TZ", "EAT-3"},
+    {"UG", "EAT-3"}, {"SO", "EAT-3"}, {"DJ", "EAT-3"}, {"ER", "EAT-3"}, {"MG", "EAT-3"}, {"RW", "CAT-2"}, {"BI", "CAT-2"},
+    {"ZW", "CAT-2"}, {"ZM", "CAT-2"}, {"MW", "CAT-2"}, {"MZ", "CAT-2"}, {"BW", "CAT-2"}, {"NA", "CAT-2"}, {"SD", "CAT-2"},
+    {"SS", "CAT-2"}, {"NG", "WAT-1"}, {"CM", "WAT-1"}, {"AO", "WAT-1"}, {"BJ", "WAT-1"}, {"NE", "WAT-1"}, {"GA", "WAT-1"},
+    {"CG", "WAT-1"}, {"MA", "<+01>-1"}, {"GH", "GMT0"}, {"SN", "GMT0"}, {"ML", "GMT0"}, {"CI", "GMT0"}, {"BF", "GMT0"},
+    {"GM", "GMT0"}, {"GN", "GMT0"}, {"SL", "GMT0"}, {"LR", "GMT0"}, {"TG", "GMT0"}, {"MR", "GMT0"}, {"CV", "<-01>1"},
+    {"CU", "CST5CDT,M3.2.0/0,M11.1.0/1"}, {"PA", "EST5"}, {"JM", "EST5"}, {"KY", "EST5"}, {"BS", "EST5EDT,M3.2.0,M11.1.0"},
+    {"HT", "EST5EDT,M3.2.0,M11.1.0"}, {"DO", "AST4"}, {"PR", "AST4"}, {"BB", "AST4"}, {"TT", "AST4"}, {"CR", "CST6"},
+    {"GT", "CST6"}, {"SV", "CST6"}, {"HN", "CST6"}, {"NI", "CST6"}, {"BZ", "CST6"}, {"CO", "<-05>5"}, {"PE", "<-05>5"},
+    {"EC", "<-05>5"}, {"VE", "<-04>4"}, {"BO", "<-04>4"}, {"CL", "<-04>4<-03>,M9.1.6/24,M4.1.6/24"}, {"AR", "<-03>3"},
+    {"UY", "<-03>3"}, {"PY", "<-03>3"}};
+
+// Ermittelt den POSIX-TZ-String eines Flughafens; Laender mit mehreren Zeitzonen (US, CA, MX, BR, AU, ID, RU)
+// werden grob ueber die Koordinaten aufgeteilt, unbekannte Laender ueber den Laengengrad (lng/15).
+static String posixForAirport(const String &cc, float lat, float lng) {
+  if (cc == "US") {
+    if (lat < 25 && lng < -150) return "HST10";
+    if (lat > 50 && lng < -130) return "AKST9AKDT,M3.2.0,M11.1.0";
+    if (lat > 31 && lat < 37 && lng > -115 && lng < -109) return "MST7"; // Arizona ohne Sommerzeit
+    if (lng < -114.5) return "PST8PDT,M3.2.0,M11.1.0";
+    if (lng < -102.5) return "MST7MDT,M3.2.0,M11.1.0";
+    if (lng < -86.5) return "CST6CDT,M3.2.0,M11.1.0";
+    return "EST5EDT,M3.2.0,M11.1.0";
+  }
+  if (cc == "CA") {
+    if (lng < -120) return "PST8PDT,M3.2.0,M11.1.0";
+    if (lng < -102) return "MST7MDT,M3.2.0,M11.1.0";
+    if (lng < -90) return "CST6CDT,M3.2.0,M11.1.0";
+    if (lng < -63) return "EST5EDT,M3.2.0,M11.1.0";
+    return "AST4ADT,M3.2.0,M11.1.0";
+  }
+  if (cc == "MX") {
+    if (lat > 30 && lng < -114) return "PST8PDT,M3.2.0,M11.1.0";
+    if (lng > -88.5) return "EST5";
+    return "CST6";
+  }
+  if (cc == "BR") return lng < -66 ? "<-05>5" : (lng < -57 ? "<-04>4" : "<-03>3");
+  if (cc == "AU") {
+    if (lng < 129) return "AWST-8";
+    if (lat > -20 && lng < 138) return "ACST-9:30";
+    if (lng < 141) return "ACST-9:30ACDT,M10.1.0,M4.1.0/3";
+    return lat > -29 ? "AEST-10" : "AEST-10AEDT,M10.1.0,M4.1.0/3";
+  }
+  if (cc == "ID") return lng < 114.5 ? "WIB-7" : (lng < 125 ? "WITA-8" : "WIT-9");
+  for (const CountryTz &c : COUNTRY_TZ) {
+    if (cc == c.cc) return c.posix;
+  }
+  int off = (int)floorf(lng / 15.0f + 0.5f);
+  char buf[16];
+  snprintf(buf, sizeof(buf), "<%+03d>%d", off, -off);
+  return String(buf);
+}
+
+// Stellt die Zeitzone auf die des angezeigten Flughafens um. AirLabs liefert nur Ortszeit-Texte
+// (ohne Unix-/UTC-Zeitangaben), deshalb muss die Zeitzone des Boards zum Flughafen passen:
+// sonst stimmen Uhrzeit sowie Start-/Landezeit-Regeln nicht (z.B. BKK bei CET: 6 h Versatz).
+void ensureAirportTimezone() {
+  if (cfg.tzIata == cfg.iataCode) return;
+  String city, name, countryCode;
+  float lat = 0, lng = 0;
+  if (!fetchAirportInfo(cfg.iataCode, city, name, countryCode, lat, lng)) return; // naechster Abruf versucht es erneut
+  const String posix = posixForAirport(countryCode, lat, lng);
+  cfg.timezone = posix;
+  cfg.tzIata = cfg.iataCode;
+  setenv("TZ", posix.c_str(), 1);
+  tzset();
+  prefs.begin("airport_cfg", false);
+  prefs.putString("tz", cfg.timezone);
+  prefs.putString("tz_iata", cfg.tzIata);
+  prefs.end();
+  Serial.printf("Zeitzone fuer %s (%s, %.2f/%.2f): %s\n", cfg.iataCode.c_str(), countryCode.c_str(), lat, lng, posix.c_str());
+}
+
+// Holt die Klarnamen der in resolveCityName() vorgemerkten Flughaefen und speichert sie im NVM.
+// Laeuft erst nach den Flugplan-Abrufen, damit nie zwei TLS-Verbindungen gleichzeitig offen sind.
 
 void resolvePendingCities() {
   if (pendingCityCount == 0) return;
@@ -815,33 +1030,15 @@ void resolvePendingCities() {
 
   for (int i = 0; i < n; i++) {
     String name;
-    {
-      WiFiClientSecure client;
-      client.setInsecure();
-      HTTPClient http;
-      http.useHTTP10(true);
-      http.setTimeout(8000);
-      String url = "https://airlabs.co/api/v9/airports?iata_code=" + codes[i] + "&api_key=" + key + "&_fields=city,name";
-      if (http.begin(client, url) && http.GET() == HTTP_CODE_OK) {
-        String body = http.getString();
-#if ARDUINOJSON_VERSION_MAJOR >= 7
-        JsonDocument doc;
-#else
-        DynamicJsonDocument doc(2048);
-#endif
-        if (!deserializeJson(doc, body)) {
-          JsonArray arr = doc["response"].as<JsonArray>();
-          if (arr.isNull()) arr = doc.as<JsonArray>();
-          JsonObject o = arr[0];
-          name = sanitizeCityName(o["city"] | "");
-          if (name.length() < 2) name = sanitizeCityName(o["name"] | "");
-        }
-      }
-      http.end();
+    String city, fullName, countryCode;
+    float lat = 0, lng = 0;
+    if (fetchAirportInfo(codes[i], city, fullName, countryCode, lat, lng)) {
+      name = sanitizeCityName(city.c_str());
+      if (name.length() < 2) name = sanitizeCityName(fullName.c_str()); // Free-Tarif liefert nur den Flughafennamen
     }
     if (name.length() >= 2) {
       Preferences cityPrefs;
-      if (cityPrefs.begin("airport_city", false)) {
+      if (cityPrefs.begin("airport_city_v3", false)) {
         cityPrefs.putString(codes[i].c_str(), name);
         cityPrefs.end();
       }
@@ -865,6 +1062,7 @@ void updateAllFlightData() {
   // Ohne synchronisierte Uhr greifen die Zeitregeln nicht -> kurz auf NTP warten
   for (int i = 0; i < 50 && !isTimeValid(); i++) delay(200);
   if (!isTimeValid()) Serial.println("API: Uhrzeit nicht synchronisiert, Zeitfilter inaktiv");
+  ensureAirportTimezone();
 
   // Direkt nach dem WLAN-Start schlagen TLS-Verbindungen gelegentlich fehl -> bis zu 3 Versuche je Abruf
   bool okDep = false;
@@ -1038,7 +1236,7 @@ static void drawCodeshareToken(int xStart, const String &s, uint16_t color) {
   for (int i = 0; i < (int)s.length(); i++) {
     cellCanvas.drawChar(xStart + i * charW, 0, s[i], color, COL_BG, 1);
   }
-  cellCanvas.fillRect(xStart + (int)s.length() * charW, 2, 2, 2, color);
+  cellCanvas.fillRect(xStart + (int)s.length() * charW + 2, 2, 2, 2, color); // 3 px Abstand zu beiden Seiten
 }
 
 // Zeichnet eine Codeshare-Animationszelle neu (wird sowohl aus drawBoard als auch
@@ -1047,7 +1245,7 @@ static void drawCodeshareToken(int xStart, const String &s, uint16_t color) {
 // nach links durch, zum Schluss kommt der operierende Flug wieder rein.
 void drawCodeshareAnimCell(const CodeshareAnimCell &cell) {
   const int charW = 6;
-  const int gap = 6; // Platz hinter der Flugnummer: 2 px Punkt + 4 px Luecke
+  const int gap = 7; // Platz hinter der Flugnummer: 3 px Luft + 2 px Punkt + 3 px Luft (Zeichenbreite 6 enthaelt 1 px Luft)
 
   // Der erste Abschnitt ist mindestens so breit wie die Zelle: bei kurzen Hauptfluegen ist im
   // Ruhezustand nichts vom naechsten Codeshare zu sehen, er laeuft erst beim Scrollen von rechts ein.
@@ -1282,7 +1480,7 @@ void drawBoard() {
     gfx->print("TIME");
     gfx->setCursor(36, 21);
     gfx->print("FLIGHT");
-    gfx->setCursor(78, 21);
+    gfx->setCursor(80, 21);
     gfx->print(showDepartures ? "DESTINATION" : "FROM");
     gfx->setCursor(showDepartures ? 165 : 164, 21);
     gfx->print(showDepartures ? "GATE" : "BELT");
@@ -1362,22 +1560,22 @@ void drawBoard() {
     gfx->setCursor(2, textY);
     gfx->print(f.schedTime);
 
-    // FLIGHT (x=36, maxW=38px): bei Codeshare ein weisser Punkt hinter der operierenden Airline
+    // FLIGHT (x=36, maxW=40px): bei Codeshare ein weisser Punkt hinter der operierenden Airline
     const bool hasCodeshare = f.allFlights.indexOf(' ') > 0;
     if (cfg.codeshareMarquee && hasCodeshare) {
       // Neue Slide-Animation: Hauptflug anzeigen, dann Codeshare-Nummern einzeln einblenden
-      drawCodeshareAnim(36, textY, 38, f, COL_WHITE);
+      drawCodeshareAnim(36, textY, 40, f, COL_WHITE);
     } else {
       gfx->setTextColor(COL_WHITE);
       gfx->setCursor(36, textY);
       gfx->print(f.operatingFlight);
       if (hasCodeshare) {
-        gfx->fillRect(36 + (int)f.operatingFlight.length() * 6, textY + 2, 2, 2, COL_WHITE);
+        gfx->fillRect(36 + (int)f.operatingFlight.length() * 6 + 2, textY + 2, 2, 2, COL_WHITE);
       }
     }
 
-    // DEST / FROM (x=78, maxW=82px - Pause & Scroll bei PALMA DE MALLORCA)
-    drawClippedCellText(78, textY, 82, f.cityName, COL_AMBER, true);
+    // DEST / FROM (x=80, maxW=82px - Pause & Scroll bei PALMA DE MALLORCA)
+    drawClippedCellText(80, textY, 82, f.cityName, COL_AMBER, true);
 
     // GATE (Abflug) x=168, BELT (Ankunft) x=171: je linksbuendig und mittig unter dem Spaltenkopf
     // Abflug-Gates haben dieselbe Farbe wie die Gepaeckbaender der Ankunftstafel

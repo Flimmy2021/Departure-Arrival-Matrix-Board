@@ -178,8 +178,8 @@ Y=31..127 : 7 Flugzeilen à 14 px Höhe
 | Spalte | X-Pixel |
 |---|---|
 | TIME | 2 |
-| FLIGHT | 36 (38 px breit) |
-| DEST / FROM | 78 (82 px breit) |
+| FLIGHT | 36 (40 px breit) |
+| DEST / FROM | 80 (82 px breit; Kopf „DESTINATION“ / „FROM“) |
 | GATE / BELT | Kopf 164 (GATE 165), Werte: Gate 168, Belt 171 (linksbündig, mittig unter dem Kopf) |
 | STATUS | rechtsbündig bis 255 |
 
@@ -282,8 +282,9 @@ Departure-Arrival-Matrix-Board/
   Für ESP32-S3 kann `1` gesetzt werden.
 - **Kein PSRAM genutzt:** Der Code verwendet ausschließlich internen DRAM.
 - **ArduinoJson-Kompatibilität:** Code unterstützt v6 (`DynamicJsonDocument`) und v7 (`JsonDocument`) via `#if`.
-- **IATA-Städtenamen:** Fest codierte Tabelle (~60 Einträge). Unbekannte Codes werden als IATA-Code angezeigt.
-- **Zeitzone:** Einstellbar als POSIX-String; Standard ist `CET-1CEST,M3.5.0,M10.5.0/3` (Deutschland).
+- **IATA-Städtenamen:** Fest codierte Tabelle `CITY_LOOKUP` (~250 Einträge). Unbekannte Codes werden einmalig per AirLabs `/airports` nachgeschlagen (Free-Tarif liefert nur `name`, `lat`, `lng`, `country_code`), gekürzt (ohne „International“/„Airport“, meist nur erstes Wort) und im NVM (Namespace `airport_city_v3`) gemerkt.
+- **Zeitzone:** AirLabs liefert im Free-Tarif nur Ortszeit-Texte (keine `*_ts`/`*_utc`-Felder). Die Zeitzone des Boards wird deshalb automatisch zum eingestellten Flughafen gesetzt (`ensureAirportTimezone()`: Ländercode + Koordinaten → POSIX-String, im NVM als `tz`/`tz_iata` gespeichert). Ohne das passen Uhrzeit und Start-/Landezeit-Regeln nicht (z. B. BKK bei CET). Standard ist `CET-1CEST,M3.5.0,M10.5.0/3`.
+- **API-Kontingent:** Ein Free-Key hat 1000 Anfragen pro Monat; jeder Abruf nutzt 3 Anfragen (dep, arr, flights).
 
 ---
 
