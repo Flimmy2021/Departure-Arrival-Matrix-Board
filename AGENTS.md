@@ -180,12 +180,12 @@ Y=31..127 : 7 Flugzeilen à 14 px Höhe
 | TIME | 2 |
 | FLIGHT | 36 (38 px breit) |
 | DEST / FROM | 78 (82 px breit) |
-| GATE / BELT | Kopf 164, Werte 168 (linksbündig, mittig unter dem Kopf) |
+| GATE / BELT | Kopf 164 (GATE 165), Werte: Gate 168, Belt 171 (linksbündig, mittig unter dem Kopf) |
 | STATUS | rechtsbündig bis 255 |
 
 ### Scroll-Animation
 - Lange Städtenamen (z. B. `PALMA DE MALLORCA`): **Pause-and-Reveal** (kurz statisch, dann sanft nach links scrollen)
-- Codeshare-Rotation (`codeshareMarquee = true`): **Pause-and-Slide** — operierender Carrier wird ~4,5 s statisch angezeigt, dann gleitet der Text pixel­genau nach links raus und die nächste Codeshare-Nummer kommt von rechts rein; danach wird der operating Carrier wieder eingeblendet usw. Timing-Konstanten: `CS_PAUSE_FRAMES 50` und `CS_SCROLL_FRAMES 22` (je × 90 ms)
+- Codeshare-Marquee (`codeshareMarquee = true`): operierender Carrier wird ~4,5 s statisch mit Punkt angezeigt, dann laufen alle Codeshare-Nummern (jeweils mit 2×2-Punkt dahinter) pixelweise nach links durch; zum Schluss läuft der operierende Carrier wieder ein und steht erneut statisch. Die Zelle wird in einen Offscreen-Canvas gerendert und pixelgenau auf Spaltenbreite beschnitten. Konstanten: `CS_PAUSE_FRAMES 50` (× 90 ms) und `CS_SCROLL_PX_PER_FRAME 2`
 - Animation läuft alle 90 ms (`animFrame++`), nur die scrollenden Zellen werden neu gezeichnet (kein komplettes Neuzeichnen → kein Flackern ohne Double-Buffer)
 
 ### Farbpalette (RGB565)

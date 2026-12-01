@@ -137,10 +137,10 @@ struct FlightEntry {
 #define DELAYED_AFTER_SEC 900   // Abflug nicht gestartet, 15 min nach Plan: DELAYED
 #define STALE_DEPARTURE_SEC 7200 // nicht aktualisierte Abfluege nach 2 h ausblenden
 
-// Codeshare-Rotation: Anzahl Frames fuer Pause (statische Anzeige) und Slide-Transition
-// Jeder Frame = 90 ms  →  50 Frames ≈ 4,5 s Pause,  22 Frames ≈ 2 s Slide
+// Codeshare-Marquee: Frames fuer die statische Anzeige des operierenden Flugs und Scroll-Tempo
+// Jeder Frame = 90 ms  →  50 Frames ≈ 4,5 s Pause,  2 px/Frame ≈ 22 px/s
 #define CS_PAUSE_FRAMES  50
-#define CS_SCROLL_FRAMES 22
+#define CS_SCROLL_PX_PER_FRAME 2
 
 // Lokale Zeit eines AirLabs-Textes "YYYY-MM-DD HH:MM" (Flughafenzeit = eingestellte Zeitzone) als Unix-Zeit
 time_t parseLocalTs(const char *s) {
@@ -1024,63 +1024,61 @@ void drawClippedCellText(int x, int y, int maxW, const String &text, uint16_t co
       c = loopStr[idx % loopStr.length()];
     }
     int drawX = (i * charW) - subPixelShift;
-    if (drawX >= 0 && drawX <= maxW - 5) {
-      cellCanvas.drawChar(drawX, 0, c, color, COL_BG, 1);
-    }
+    cellCanvas.drawChar(drawX, 0, c, color, COL_BG, 1); // Canvas/Blit schneiden pixelgenau ab
   }
   blitCell(x, y, maxW);
 }
 
-// --- Codeshare-Slide-Animation ---------------------------------------------------
+// --- Codeshare-Marquee-Animation -------------------------------------------------
 
-// Hilfsfunktion: zeichnet String s ab xStart mit striktem Zeichen-Clipping in [cellX..cellX+cellMaxW)
-// Entspricht der Logik von drawClippedCellText: nur Zeichen, deren linke Kante innerhalb der Spalte liegt.
-static void drawCodeshareToken(int xStart, int cellMaxW, const String &s, uint16_t color) {
+// Zeichnet eine Flugnummer mit 2x2-Punkt ab xStart (Canvas-Koordinaten). Der Canvas schneidet pixelgenau
+// ab, Zeichen laufen also Pixel fuer Pixel rein und raus statt komplett zu erscheinen/verschwinden.
+static void drawCodeshareToken(int xStart, const String &s, uint16_t color) {
   const int charW = 6;
   for (int i = 0; i < (int)s.length(); i++) {
-    int cx = xStart + i * charW;
-    // Striktes Clipping: linke Zeichenkante muss >= 0 sein, rechte <= cellMaxW (Canvas-Koordinaten)
-    if (cx >= 0 && cx <= cellMaxW - 5) {
-      cellCanvas.drawChar(cx, 0, s[i], color, COL_BG, 1);
-    }
+    cellCanvas.drawChar(xStart + i * charW, 0, s[i], color, COL_BG, 1);
   }
+  cellCanvas.fillRect(xStart + (int)s.length() * charW, 2, 2, 2, color);
 }
 
 // Zeichnet eine Codeshare-Animationszelle neu (wird sowohl aus drawBoard als auch
 // aus renderAnimCellsOnly aufgerufen, damit nur diese Spalte neu gezeichnet wird).
+// Ablauf: operierender Flug statisch, dann laufen alle Codeshare-Nummern (jeweils mit Punkt)
+// nach links durch, zum Schluss kommt der operierende Flug wieder rein.
 void drawCodeshareAnimCell(const CodeshareAnimCell &cell) {
   const int charW = 6;
-  int phaseLen  = CS_PAUSE_FRAMES + CS_SCROLL_FRAMES;
-  int cycleLen  = cell.tokenCount * phaseLen;
-  int frame     = (int)(animFrame % (uint32_t)cycleLen);
-  int tokenIdx  = frame / phaseLen;
-  int phaseFrame = frame % phaseLen;
-  int nextIdx   = (tokenIdx + 1) % cell.tokenCount;
+  const int gap = 6; // Platz hinter der Flugnummer: 2 px Punkt + 4 px Luecke
+
+  // Der erste Abschnitt ist mindestens so breit wie die Zelle: bei kurzen Hauptfluegen ist im
+  // Ruhezustand nichts vom naechsten Codeshare zu sehen, er laeuft erst beim Scrollen von rechts ein.
+  auto segmentWidth = [&](int k) {
+    int w = (int)cell.tokens[k].length() * charW + gap;
+    return (k == 0 && w < cell.maxW) ? cell.maxW : w;
+  };
+
+  int totalDist = 0; // Scroll-Strecke, bis der operierende Flug wieder bei x=0 steht
+  for (int k = 0; k < cell.tokenCount; k++) totalDist += segmentWidth(k);
+  if (cell.tokenCount < 2) totalDist = 0;
+
+  const int scrollFrames = (totalDist + CS_SCROLL_PX_PER_FRAME - 1) / CS_SCROLL_PX_PER_FRAME;
+  const int cycleLen = CS_PAUSE_FRAMES + scrollFrames;
+  const int frame = (int)(animFrame % (uint32_t)cycleLen);
+  int offsetPx = 0;
+  if (frame >= CS_PAUSE_FRAMES) {
+    offsetPx = (frame - CS_PAUSE_FRAMES + 1) * CS_SCROLL_PX_PER_FRAME;
+    if (offsetPx > totalDist) offsetPx = totalDist;
+  }
 
   cellCanvas.fillScreen(COL_BG);
   cellCanvas.setTextWrap(false);
 
-  if (phaseFrame < CS_PAUSE_FRAMES) {
-    // Statische Anzeige der aktuellen Flugnummer
-    cellCanvas.setTextColor(cell.color);
-    cellCanvas.setCursor(0, 0);
-    cellCanvas.print(cell.tokens[tokenIdx]);
-    // Kleiner 2×2-Punkt rechts der Flugnummer: zeigt an, dass weitere Nummern folgen
-    int dotX = (int)cell.tokens[tokenIdx].length() * charW;
-    if (dotX + 2 <= cell.maxW) {
-      cellCanvas.fillRect(dotX, 2, 2, 2, cell.color);
-    }
-  } else {
-    // Slide-Transition: aktuelle Nummer gleitet pixelweise links raus,
-    // naechste kommt von rechts rein
-    int scrollFrame = phaseFrame - CS_PAUSE_FRAMES;
-    // Scroll-Distanz = Breite des aktuellen Textes + 10 px Luecke
-    int scrollDist = (int)cell.tokens[tokenIdx].length() * charW + 10;
-    // Lineare Interpolation 0..scrollDist ueber CS_SCROLL_FRAMES Frames
-    int offsetPx = (scrollFrame * scrollDist) / CS_SCROLL_FRAMES;
-
-    drawCodeshareToken(-offsetPx, cell.maxW, cell.tokens[tokenIdx], cell.color);
-    drawCodeshareToken(scrollDist - offsetPx, cell.maxW, cell.tokens[nextIdx], cell.color);
+  // Streifen: Operating, Codeshare 1..n, danach nochmals Operating (nahtloser Uebergang in die Pause)
+  int x = -offsetPx;
+  for (int k = 0; k <= cell.tokenCount && x < cell.maxW; k++) {
+    const String &t = cell.tokens[k % cell.tokenCount];
+    const int w = (int)t.length() * charW;
+    if (x + w + 2 > 0) drawCodeshareToken(x, t, cell.color);
+    x += (k < cell.tokenCount) ? segmentWidth(k) : w + gap;
   }
   blitCell(cell.x, cell.y, cell.maxW);
 }
@@ -1285,8 +1283,8 @@ void drawBoard() {
     gfx->setCursor(36, 21);
     gfx->print("FLIGHT");
     gfx->setCursor(78, 21);
-    gfx->print(showDepartures ? "DEST" : "FROM");
-    gfx->setCursor(164, 21);
+    gfx->print(showDepartures ? "DESTINATION" : "FROM");
+    gfx->setCursor(showDepartures ? 165 : 164, 21);
     gfx->print(showDepartures ? "GATE" : "BELT");
     gfx->setCursor(214, 21);
     gfx->print("STATUS");
@@ -1381,11 +1379,10 @@ void drawBoard() {
     // DEST / FROM (x=78, maxW=82px - Pause & Scroll bei PALMA DE MALLORCA)
     drawClippedCellText(78, textY, 82, f.cityName, COL_AMBER, true);
 
-    // GATE / BELT (x=168, linksbuendig): Spaltenkopf (x=164, 4 Zeichen) hat die Mitte bei x=176,
-    // 3 Zeichen breite Werte sind damit mittig darunter
+    // GATE (Abflug) x=168, BELT (Ankunft) x=171: je linksbuendig und mittig unter dem Spaltenkopf
     // Abflug-Gates haben dieselbe Farbe wie die Gepaeckbaender der Ankunftstafel
     gfx->setTextColor((showDepartures || f.isBaggageBelt) ? COL_BELT : COL_CYAN);
-    gfx->setCursor(168, textY);
+    gfx->setCursor(showDepartures ? 168 : 171, textY);
     gfx->print(f.gateOrBelt);
 
     // STATUS (rechtsbuendig bis x=255, genuegend Platz fuer 9 Zeichen wie CANCELLED)
