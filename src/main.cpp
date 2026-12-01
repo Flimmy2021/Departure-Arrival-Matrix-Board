@@ -480,6 +480,23 @@ class WaitingStream : public Stream {
   Client &client_;
 };
 
+// Kontingent des API-Keys: AirLabs liefert es in jeder Antwort unter request.key mit
+int apiQuotaUsed = -1;      // limits_total (-1 = noch unbekannt)
+int apiQuotaLimit = 0;      // limits_by_month
+String apiKeyExpiry = "";   // "DD.MM." aus request.key.expired
+
+static void parseApiQuota(const String &s) {
+  int k = s.indexOf("\"limits_by_month\":");
+  if (k >= 0) apiQuotaLimit = s.substring(k + 18).toInt();
+  k = s.indexOf("\"limits_total\":");
+  if (k >= 0) apiQuotaUsed = s.substring(k + 15).toInt();
+  k = s.indexOf("\"expired\":\"");
+  if (k >= 0 && (int)s.length() >= k + 11 + 10) {
+    String d = s.substring(k + 11, k + 21); // YYYY-MM-DD
+    apiKeyExpiry = d.substring(8, 10) + "." + d.substring(5, 7) + ".";
+  }
+}
+
 bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetCount) {
   String key = cfg.apiKey;
   key.trim();
@@ -672,6 +689,7 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
   if (bodyLen > 0 && bodyLen < 4096) {
     String body = http.getString();
     streamedBytes = body.length();
+    parseApiQuota(body);
 #if ARDUINOJSON_VERSION_MAJOR >= 7
     JsonDocument doc;
 #else
@@ -702,7 +720,7 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
     for (;;) {
       int c = body.read();
       if (c < 0) break;
-      if (head.length() < 400) head += (char)c;
+      if (head.length() < 700) head += (char)c;
       const bool inItemBefore = depth >= 3;
       if (inStr) {
         if (esc) esc = false;
@@ -727,6 +745,7 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
       }
     }
     streamedBytes = body.bytesRead;
+    parseApiQuota(head);
     if (itemsTotal == 0) {
       int m = head.indexOf("\"message\"");
       if (m >= 0) {
@@ -1174,7 +1193,8 @@ void updateAllFlightData() {
     // Bei kurzzeitigem Fehler bleiben bereits geladene Live-Daten stehen
     if (!isLiveApiData) loadDemoData();
   }
-  Serial.printf("API: %s | live=%d | dep=%d arr=%d | Heap frei %u\n", lastApiStatus.c_str(), isLiveApiData, depCount, arrCount, ESP.getFreeHeap());
+  Serial.printf("API: %s | live=%d | dep=%d arr=%d | Kontingent %d/%d, Key bis %s | Heap frei %u\n", lastApiStatus.c_str(), isLiveApiData, depCount, arrCount,
+                apiQuotaUsed, apiQuotaLimit, apiKeyExpiry.c_str(), ESP.getFreeHeap());
 }
 
 // ============================================================================
@@ -1467,10 +1487,15 @@ void drawBoard() {
     int y = tall ? 26 : 22;
     const int valX = 44;
     String ip = WiFi.localIP().toString();
-    const char *labels[4] = {"WIFI", "IP", "WEB", "API"};
-    String values[4] = {cfg.wifiSsid, ip, "http://" + ip, lastApiStatus};
-    uint16_t colors[4] = {COL_CYAN, COL_GREEN, COL_GREEN, isLiveApiData ? COL_GREEN : COL_RED};
-    for (int i = 0; i < 4; i++) {
+    const char *labels[5] = {"WIFI", "IP", "WEB", "API", "QUOTA"};
+    String quota = apiQuotaUsed >= 0 && apiQuotaLimit > 0
+                       ? String(apiQuotaUsed) + " / " + String(apiQuotaLimit) + " USED" +
+                             (apiKeyExpiry.length() > 0 ? "  KEY ENDS " + apiKeyExpiry : String(""))
+                       : String("UNKNOWN");
+    String values[5] = {cfg.wifiSsid, ip, "http://" + ip, lastApiStatus, quota};
+    uint16_t quotaCol = (apiQuotaLimit > 0 && apiQuotaUsed >= apiQuotaLimit * 9 / 10) ? COL_RED : COL_DIM;
+    uint16_t colors[5] = {COL_CYAN, COL_GREEN, COL_GREEN, isLiveApiData ? COL_GREEN : COL_RED, quotaCol};
+    for (int i = 0; i < 5; i++) {
       gfx->setTextColor(COL_AMBER);
       gfx->setCursor(4, y);
       gfx->print(labels[i]);
