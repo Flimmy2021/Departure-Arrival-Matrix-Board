@@ -220,6 +220,33 @@ const CityMap CITY_LOOKUP[] = {
     {"DXB", "DUBAI"}, {"DOH", "DOHA"}, {"HRG", "HURGHADA"}, {"JFK", "NEW YORK"},
     {"EWR", "NEWARK"}, {"YYZ", "TORONTO"}, {"SIN", "SINGAPORE"}, {"HND", "TOKYO"}};
 
+// Unbekannte Flughaefen werden per AirLabs /airports nachgeschlagen und dauerhaft im NVM gemerkt
+#define MAX_PENDING_CITIES 4
+#define MAX_FAILED_CITIES 8
+String pendingCities[MAX_PENDING_CITIES];
+int pendingCityCount = 0;
+String failedCities[MAX_FAILED_CITIES]; // in dieser Laufzeit erfolglos abgefragt -> nicht erneut versuchen
+int failedCityCount = 0;
+
+static bool lookupCachedCity(const String &code, String &out) {
+  Preferences cityPrefs;
+  if (!cityPrefs.begin("airport_city", false)) return false;
+  out = cityPrefs.isKey(code.c_str()) ? cityPrefs.getString(code.c_str(), "") : String("");
+  cityPrefs.end();
+  return out.length() > 0;
+}
+
+static void queueCityLookup(const String &code) {
+  if (pendingCityCount >= MAX_PENDING_CITIES) return;
+  for (int i = 0; i < pendingCityCount; i++) {
+    if (pendingCities[i] == code) return;
+  }
+  for (int i = 0; i < failedCityCount; i++) {
+    if (failedCities[i] == code) return;
+  }
+  pendingCities[pendingCityCount++] = code;
+}
+
 String resolveCityName(const String &iata) {
   String code = iata;
   code.toUpperCase();
@@ -228,6 +255,11 @@ String resolveCityName(const String &iata) {
     if (code == CITY_LOOKUP[i].iata) {
       return String(CITY_LOOKUP[i].name);
     }
+  }
+  if (code.length() == 3) {
+    String cached;
+    if (lookupCachedCity(code, cached)) return cached;
+    queueCityLookup(code);
   }
   return code.length() > 0 ? code : "---";
 }
@@ -757,6 +789,73 @@ void markAirborneDepartures() {
   Serial.printf("AirLabs flights: %d Maschinen in der Luft, %d Abfluege als gestartet erkannt\n", (int)doc["response"].size(), marked);
 }
 
+// Holt die Klarnamen der in resolveCityName() vorgemerkten Flughaefen und speichert sie im NVM.
+// Laeuft erst nach den Flugplan-Abrufen, damit nie zwei TLS-Verbindungen gleichzeitig offen sind.
+static String sanitizeCityName(const char *raw) {
+  String out;
+  for (const char *p = raw; p && *p && out.length() < 24; p++) {
+    unsigned char ch = (unsigned char)*p;
+    if (ch >= 128) continue; // der 5x7-Font kennt nur ASCII
+    out += (char)toupper(ch);
+  }
+  out.trim();
+  if (out.endsWith(" AIRPORT")) out.remove(out.length() - 8);
+  return out;
+}
+
+void resolvePendingCities() {
+  if (pendingCityCount == 0) return;
+  String key = cfg.apiKey;
+  key.trim();
+  String codes[MAX_PENDING_CITIES];
+  const int n = pendingCityCount;
+  for (int i = 0; i < n; i++) codes[i] = pendingCities[i];
+  pendingCityCount = 0;
+  if (key.length() < 10) return;
+
+  for (int i = 0; i < n; i++) {
+    String name;
+    {
+      WiFiClientSecure client;
+      client.setInsecure();
+      HTTPClient http;
+      http.useHTTP10(true);
+      http.setTimeout(8000);
+      String url = "https://airlabs.co/api/v9/airports?iata_code=" + codes[i] + "&api_key=" + key + "&_fields=city,name";
+      if (http.begin(client, url) && http.GET() == HTTP_CODE_OK) {
+        String body = http.getString();
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+        JsonDocument doc;
+#else
+        DynamicJsonDocument doc(2048);
+#endif
+        if (!deserializeJson(doc, body)) {
+          JsonArray arr = doc["response"].as<JsonArray>();
+          if (arr.isNull()) arr = doc.as<JsonArray>();
+          JsonObject o = arr[0];
+          name = sanitizeCityName(o["city"] | "");
+          if (name.length() < 2) name = sanitizeCityName(o["name"] | "");
+        }
+      }
+      http.end();
+    }
+    if (name.length() >= 2) {
+      Preferences cityPrefs;
+      if (cityPrefs.begin("airport_city", false)) {
+        cityPrefs.putString(codes[i].c_str(), name);
+        cityPrefs.end();
+      }
+      // Bereits geladene Eintraege sofort aktualisieren
+      for (int j = 0; j < depCount; j++) if (depFlights[j].cityName == codes[i]) depFlights[j].cityName = name;
+      for (int j = 0; j < arrCount; j++) if (arrFlights[j].cityName == codes[i]) arrFlights[j].cityName = name;
+      Serial.printf("Flughafen %s -> %s (gespeichert)\n", codes[i].c_str(), name.c_str());
+    } else if (failedCityCount < MAX_FAILED_CITIES) {
+      failedCities[failedCityCount++] = codes[i];
+      Serial.printf("Flughafen %s: kein Name gefunden\n", codes[i].c_str());
+    }
+  }
+}
+
 void updateAllFlightData() {
   if (WiFi.status() != WL_CONNECTED) {
     if (!isLiveApiData) loadDemoData();
@@ -780,6 +879,7 @@ void updateAllFlightData() {
   }
 
   if (okDep) markAirborneDepartures();
+  if (okDep || okArr) resolvePendingCities();
 
   if (okDep && okArr) {
     isLiveApiData = true;
@@ -1281,10 +1381,11 @@ void drawBoard() {
     // DEST / FROM (x=78, maxW=82px - Pause & Scroll bei PALMA DE MALLORCA)
     drawClippedCellText(78, textY, 82, f.cityName, COL_AMBER, true);
 
-    // GATE / BELT (x=164, linksbuendig)
+    // GATE / BELT (x=168, linksbuendig): Spaltenkopf (x=164, 4 Zeichen) hat die Mitte bei x=176,
+    // 3 Zeichen breite Werte sind damit mittig darunter
     // Abflug-Gates haben dieselbe Farbe wie die Gepaeckbaender der Ankunftstafel
     gfx->setTextColor((showDepartures || f.isBaggageBelt) ? COL_BELT : COL_CYAN);
-    gfx->setCursor(164, textY);
+    gfx->setCursor(168, textY);
     gfx->print(f.gateOrBelt);
 
     // STATUS (rechtsbuendig bis x=255, genuegend Platz fuer 9 Zeichen wie CANCELLED)

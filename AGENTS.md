@@ -180,7 +180,7 @@ Y=31..127 : 7 Flugzeilen à 14 px Höhe
 | TIME | 2 |
 | FLIGHT | 36 (38 px breit) |
 | DEST / FROM | 78 (82 px breit) |
-| GATE / BELT | 164 |
+| GATE / BELT | Kopf 164, Werte 168 (linksbündig, mittig unter dem Kopf) |
 | STATUS | rechtsbündig bis 255 |
 
 ### Scroll-Animation
