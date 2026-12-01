@@ -410,88 +410,19 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
     return false;
   }
 
-  // Filter spart RAM auf dem ESP32 (kompatibel mit ArduinoJson v6 und v7)
-#if ARDUINOJSON_VERSION_MAJOR >= 7
-  JsonDocument filter;
-#else
-  StaticJsonDocument<512> filter;
-#endif
-  JsonObject fObj = filter["response"][0].to<JsonObject>();
-  fObj["flight_iata"] = true;
-  fObj["cs_flight_iata"] = true;
-  fObj["dep_iata"] = true;
-  fObj["arr_iata"] = true;
-  fObj["dep_gate"] = true;
-  fObj["arr_gate"] = true;
-  fObj["arr_baggage"] = true;
-  fObj["dep_time"] = true;
-  fObj["arr_time"] = true;
-  fObj["dep_estimated"] = true;
-  fObj["arr_estimated"] = true;
-  fObj["dep_time_ts"] = true;
-  fObj["arr_time_ts"] = true;
-  fObj["dep_actual_ts"] = true;
-  fObj["dep_actual"] = true;
-  fObj["arr_actual"] = true;
-  fObj["arr_actual_ts"] = true;
-  fObj["status"] = true;
-  fObj["delayed"] = true;
-  fObj["dep_delayed"] = true;
-  fObj["arr_delayed"] = true;
-  filter["error"]["message"] = true;
-
-#if ARDUINOJSON_VERSION_MAJOR >= 7
-  JsonDocument doc;
-#else
-  DynamicJsonDocument doc(24576);
-#endif
-  // Kleine Antworten (z.B. Fehlermeldungen) komplett lesen, grosse Flugplaene als Stream parsen
-  DeserializationError err;
-  int bodyLen = http.getSize();
-  uint32_t streamedBytes = 0;
-  if (bodyLen > 0 && bodyLen < 4096) {
-    String body = http.getString();
-    err = deserializeJson(doc, body, DeserializationOption::Filter(filter));
-  } else {
-    WaitingStream body(http.getStream());
-    err = deserializeJson(doc, body, DeserializationOption::Filter(filter));
-    streamedBytes = body.bytesRead;
-  }
-  char tlsErr[80] = "";
-  client.lastError(tlsErr, sizeof(tlsErr));
-  http.end();
-  Serial.printf("AirLabs %s: HTTP %d, Content-Length %d, gelesen %u in %lu ms, JSON: %s, TLS: %s\n", isDeparture ? "dep" : "arr", httpCode, bodyLen,
-                (unsigned)streamedBytes, millis() - t0, err.c_str(), tlsErr);
-
-  const char *apiError = doc["error"]["message"] | static_cast<const char *>(nullptr);
-  if (apiError) {
-    lastApiStatus = String("AirLabs: ") + apiError;
-    return false;
-  }
-
-  if (err) {
-    lastApiStatus = "JSON Parse Fehler " + String(err.c_str());
-    return false;
-  }
-
-  JsonArray arr = doc["response"].as<JsonArray>();
-  if (arr.isNull()) {
-    lastApiStatus = "Leere API-Antwort";
-    return false;
-  }
-
   time_t now;
   time(&now);
   const bool timeValid = isTimeValid();
   int itemsTotal = 0;
   targetCount = 0;
 
-  for (JsonObject item : arr) {
-    itemsTotal++;
+  // Verarbeitet einen einzelnen Flug-Eintrag (Filterung, Codeshare-Gruppierung, Statusermittlung)
+  auto processItem = [&](JsonObject item) {
     const char *fIataRaw = item["flight_iata"] | "";
     String fIata(fIataRaw);
     fIata.trim();
-    if (fIata.length() == 0) continue;
+    if (fIata.length() == 0) return;
+    itemsTotal++;
 
     String status(item["status"] | "scheduled");
     status.toLowerCase();
@@ -508,12 +439,12 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
 
     if (timeValid) {
       // Gestartet/gelandet/annulliert nur begrenzte Zeit nach dem Ereignis anzeigen
-      if (cancelled && eventTs > 0 && (now - eventTs > SHOW_CANCELLED_SEC)) continue;
-      if (done && eventTs > 0 && (now - eventTs > (isDeparture ? SHOW_DEPARTED_SEC : SHOW_LANDED_SEC))) continue;
+      if (cancelled && eventTs > 0 && (now - eventTs > SHOW_CANCELLED_SEC)) return;
+      if (done && eventTs > 0 && (now - eventTs > (isDeparture ? SHOW_DEPARTED_SEC : SHOW_LANDED_SEC))) return;
       // Verspaetete, nicht aktualisierte Fluege nicht ewig stehen lassen
       if (!cancelled && !done && schedTs > 0) {
-        if (isDeparture && (now - schedTs > STALE_DEPARTURE_SEC) && status == "scheduled") continue;
-        if (!isDeparture && (now - schedTs > 2700) && status != "active") continue;
+        if (isDeparture && (now - schedTs > STALE_DEPARTURE_SEC) && status == "scheduled") return;
+        if (!isDeparture && (now - schedTs > 2700) && status != "active") return;
       }
     }
 
@@ -541,7 +472,7 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
       if (!hasCs) {
         targetArr[existingIdx].operatingFlight = fIata;
       }
-      continue;
+      return;
     }
 
     FlightEntry entry;
@@ -619,6 +550,101 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
       }
       if (entry.sortTs < targetArr[latest].sortTs) targetArr[latest] = entry;
     }
+  };
+
+  // Antwort einlesen. Kleine Antworten (z.B. Fehlermeldungen) komplett parsen. Grosse Flugplaene
+  // werden Objekt fuer Objekt gestreamt: ein Gesamtdokument passt nach dem TLS-Aufbau nicht in den Heap.
+  int bodyLen = http.getSize();
+  uint32_t streamedBytes = 0;
+  String apiErrorMsg;
+  String head; // Anfang der Antwort, um Fehlermeldungen im Stream zu finden
+  bool parseFailed = false;
+  String parseErrText;
+
+  if (bodyLen > 0 && bodyLen < 4096) {
+    String body = http.getString();
+    streamedBytes = body.length();
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument doc;
+#else
+    DynamicJsonDocument doc(8192);
+#endif
+    DeserializationError err = deserializeJson(doc, body);
+    const char *apiError = doc["error"]["message"] | static_cast<const char *>(nullptr);
+    if (apiError) {
+      apiErrorMsg = apiError;
+    } else if (err) {
+      parseFailed = true;
+      parseErrText = err.c_str();
+    } else {
+      for (JsonObject item : doc["response"].as<JsonArray>()) processItem(item);
+    }
+  } else {
+    WaitingStream body(http.getStream());
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument itemDoc;
+#else
+    StaticJsonDocument<1536> itemDoc;
+#endif
+    // Tiefe: { = 1, "response":[ = 2, einzelner Flug { = 3
+    String obj;
+    obj.reserve(768);
+    int depth = 0;
+    bool inStr = false, esc = false, overflow = false;
+    for (;;) {
+      int c = body.read();
+      if (c < 0) break;
+      if (head.length() < 400) head += (char)c;
+      const bool inItemBefore = depth >= 3;
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c == '\\') esc = true;
+        else if (c == '"') inStr = false;
+      } else if (c == '"') {
+        inStr = true;
+      } else if (c == '{' || c == '[') {
+        depth++;
+      } else if (c == '}' || c == ']') {
+        depth--;
+      }
+      if (!inItemBefore && depth == 3) obj = "";
+      if (inItemBefore || depth >= 3) {
+        if (obj.length() < 2048) obj += (char)c;
+        else overflow = true;
+      }
+      if (inItemBefore && depth == 2) {
+        if (!overflow && !deserializeJson(itemDoc, obj)) processItem(itemDoc.as<JsonObject>());
+        obj = "";
+        overflow = false;
+      }
+    }
+    streamedBytes = body.bytesRead;
+    if (itemsTotal == 0) {
+      int m = head.indexOf("\"message\"");
+      if (m >= 0) {
+        int q1 = head.indexOf('"', head.indexOf(':', m) + 1);
+        int q2 = q1 >= 0 ? head.indexOf('"', q1 + 1) : -1;
+        if (q2 > q1) apiErrorMsg = head.substring(q1 + 1, q2);
+      }
+    }
+  }
+  char tlsErr[80] = "";
+  client.lastError(tlsErr, sizeof(tlsErr));
+  http.end();
+  Serial.printf("AirLabs %s: HTTP %d, Content-Length %d, gelesen %u in %lu ms, %d Eintraege, TLS: %s\n", isDeparture ? "dep" : "arr", httpCode, bodyLen,
+                (unsigned)streamedBytes, millis() - t0, itemsTotal, tlsErr);
+
+  if (apiErrorMsg.length() > 0) {
+    lastApiStatus = "AirLabs: " + apiErrorMsg;
+    return false;
+  }
+  if (parseFailed) {
+    lastApiStatus = "JSON Parse Fehler " + parseErrText;
+    return false;
+  }
+  if (itemsTotal == 0) {
+    lastApiStatus = "Leere API-Antwort";
+    return false;
   }
 
   // Chronologisch sortieren
@@ -833,6 +859,21 @@ struct CodeshareAnimCell {
 CodeshareAnimCell csAnimCells[MAX_CS_ANIM_CELLS];
 int csAnimCellCount = 0;
 
+// Offscreen-Puffer fuer eine Textzelle: die Zelle wird fertig gerendert und in einem Zug auf das
+// Panel kopiert. Ohne Double-Buffering wuerde ein vorheriges Loeschen sichtbar flackern.
+#define CELL_CANVAS_W 82
+GFXcanvas16 cellCanvas(CELL_CANVAS_W, 8);
+
+static void blitCell(int x, int y, int w) {
+  if (w > CELL_CANVAS_W) w = CELL_CANVAS_W;
+  const uint16_t *buf = cellCanvas.getBuffer();
+  for (int r = 0; r < 8; r++) {
+    for (int c = 0; c < w; c++) {
+      gfx->drawPixel(x + c, y + r, buf[r * CELL_CANVAS_W + c]);
+    }
+  }
+}
+
 // Zeichnet Text innerhalb einer festen Pixelbox mit optionalem Scroll-Effekt
 void drawClippedCellText(int x, int y, int maxW, const String &text, uint16_t color, bool pauseAndReveal, const char *loopGap = "   ") {
   int charW = 6; // Standard Adafruit GFX 5x7 Font = 6px pro Zeichen
@@ -869,7 +910,7 @@ void drawClippedCellText(int x, int y, int maxW, const String &text, uint16_t co
   }
 
   // Pixelgenaues Clipping auf Spaltenbreite maxW
-  gfx->setTextColor(color);
+  cellCanvas.fillScreen(COL_BG);
   int startChar = offsetPx / charW;
   int subPixelShift = offsetPx % charW;
   int visibleChars = (maxW / charW) + 2;
@@ -882,25 +923,25 @@ void drawClippedCellText(int x, int y, int maxW, const String &text, uint16_t co
     } else {
       c = loopStr[idx % loopStr.length()];
     }
-    int drawX = x + (i * charW) - subPixelShift;
-    if (drawX >= x && drawX <= x + maxW - 5) {
-      gfx->drawChar(drawX, y, c, color, COL_BG, 1);
+    int drawX = (i * charW) - subPixelShift;
+    if (drawX >= 0 && drawX <= maxW - 5) {
+      cellCanvas.drawChar(drawX, 0, c, color, COL_BG, 1);
     }
   }
+  blitCell(x, y, maxW);
 }
 
 // --- Codeshare-Slide-Animation ---------------------------------------------------
 
 // Hilfsfunktion: zeichnet String s ab xStart mit striktem Zeichen-Clipping in [cellX..cellX+cellMaxW)
 // Entspricht der Logik von drawClippedCellText: nur Zeichen, deren linke Kante innerhalb der Spalte liegt.
-static void drawCodeshareToken(int xStart, int cellX, int cellY, int cellMaxW,
-                               const String &s, uint16_t color) {
+static void drawCodeshareToken(int xStart, int cellMaxW, const String &s, uint16_t color) {
   const int charW = 6;
   for (int i = 0; i < (int)s.length(); i++) {
     int cx = xStart + i * charW;
-    // Striktes Clipping: linke Zeichenkante muss >= cellX sein, rechte <= cellX+cellMaxW
-    if (cx >= cellX && cx <= cellX + cellMaxW - 5) {
-      gfx->drawChar(cx, cellY, s[i], color, COL_BG, 1);
+    // Striktes Clipping: linke Zeichenkante muss >= 0 sein, rechte <= cellMaxW (Canvas-Koordinaten)
+    if (cx >= 0 && cx <= cellMaxW - 5) {
+      cellCanvas.drawChar(cx, 0, s[i], color, COL_BG, 1);
     }
   }
 }
@@ -916,18 +957,18 @@ void drawCodeshareAnimCell(const CodeshareAnimCell &cell) {
   int phaseFrame = frame % phaseLen;
   int nextIdx   = (tokenIdx + 1) % cell.tokenCount;
 
-  // Zelle vorher loeschen (kein Flackern, da CPU viel schneller als DMA-Scan)
-  gfx->fillRect(cell.x, cell.y, cell.maxW, 8, COL_BG);
+  cellCanvas.fillScreen(COL_BG);
+  cellCanvas.setTextWrap(false);
 
   if (phaseFrame < CS_PAUSE_FRAMES) {
     // Statische Anzeige der aktuellen Flugnummer
-    gfx->setTextColor(cell.color);
-    gfx->setCursor(cell.x, cell.y);
-    gfx->print(cell.tokens[tokenIdx]);
+    cellCanvas.setTextColor(cell.color);
+    cellCanvas.setCursor(0, 0);
+    cellCanvas.print(cell.tokens[tokenIdx]);
     // Kleiner 2×2-Punkt rechts der Flugnummer: zeigt an, dass weitere Nummern folgen
-    int dotX = cell.x + (int)cell.tokens[tokenIdx].length() * charW;
-    if (dotX + 2 <= cell.x + cell.maxW) {
-      gfx->fillRect(dotX, cell.y + 2, 2, 2, cell.color);
+    int dotX = (int)cell.tokens[tokenIdx].length() * charW;
+    if (dotX + 2 <= cell.maxW) {
+      cellCanvas.fillRect(dotX, 2, 2, 2, cell.color);
     }
   } else {
     // Slide-Transition: aktuelle Nummer gleitet pixelweise links raus,
@@ -938,11 +979,10 @@ void drawCodeshareAnimCell(const CodeshareAnimCell &cell) {
     // Lineare Interpolation 0..scrollDist ueber CS_SCROLL_FRAMES Frames
     int offsetPx = (scrollFrame * scrollDist) / CS_SCROLL_FRAMES;
 
-    drawCodeshareToken(cell.x - offsetPx,              cell.x, cell.y, cell.maxW,
-                       cell.tokens[tokenIdx], cell.color);
-    drawCodeshareToken(cell.x + scrollDist - offsetPx, cell.x, cell.y, cell.maxW,
-                       cell.tokens[nextIdx],  cell.color);
+    drawCodeshareToken(-offsetPx, cell.maxW, cell.tokens[tokenIdx], cell.color);
+    drawCodeshareToken(scrollDist - offsetPx, cell.maxW, cell.tokens[nextIdx], cell.color);
   }
+  blitCell(cell.x, cell.y, cell.maxW);
 }
 
 // Wird aus drawBoard heraus aufgerufen; baut Token-Liste auf und registriert die Zelle.
@@ -988,7 +1028,6 @@ void renderAnimCellsOnly() {
   replayingAnimCells = true;
   for (int i = 0; i < animCellCount; i++) {
     const AnimCell &c = animCells[i];
-    gfx->fillRect(c.x, c.y, c.maxW, 8, COL_BG);
     drawClippedCellText(c.x, c.y, c.maxW, c.text, c.color, c.pauseAndReveal, c.loopGap);
   }
   // Codeshare-Slide-Zellen separat aktualisieren
@@ -999,7 +1038,9 @@ void renderAnimCellsOnly() {
 }
 
 void drawBoard() {
-  gfx->fillScreen(COL_BG);
+  // Info-/Setup-Schirm sind selten: dort komplett loeschen. Die Flugtafel loescht dagegen nur
+  // zeilenweise direkt vor dem Zeichnen, damit nie das ganze Bild schwarz ist.
+  if (apModeActive || millis() < infoUntilMs) gfx->fillScreen(COL_BG);
   gfx->setTextWrap(false);
   gfx->setTextSize(1);
   animNeeded = false;
@@ -1154,6 +1195,12 @@ void drawBoard() {
     maxRows = 7;
   }
 
+  // Luecke zwischen Spaltenkopf/Kopfzeile und erster Flugzeile (Y=30 bei 128 px, Y=19 bei 64 px)
+  {
+    const int gapY = cfg.matrixHeight >= 128 ? 30 : 19;
+    if (startY > gapY) gfx->fillRect(0, gapY, BOARD_SCREEN_W, startY - gapY, COL_BG);
+  }
+
   // --------------------------------------------------------------------------
   // 3. FLUGZEILEN RENDERN
   // --------------------------------------------------------------------------
@@ -1161,6 +1208,7 @@ void drawBoard() {
   int count = showDepartures ? depCount : arrCount;
 
   if (count == 0) {
+    gfx->fillRect(0, startY, BOARD_SCREEN_W, cfg.matrixHeight - startY, COL_BG);
     gfx->setTextColor(COL_DIM);
     gfx->setCursor(64, startY + 14);
     gfx->print("NO FLIGHTS SCHEDULED");
@@ -1191,16 +1239,25 @@ void drawBoard() {
   }
 
   if (visible == 0) {
+    gfx->fillRect(0, startY, BOARD_SCREEN_W, cfg.matrixHeight - startY, COL_BG);
     gfx->setTextColor(COL_DIM);
     gfx->setCursor(64, startY + 14);
     gfx->print("NO FLIGHTS SCHEDULED");
     return;
   }
 
+  // Ungenutzte Zeilen unterhalb der letzten Flugzeile leeren
+  if (visible < maxRows) {
+    const int usedY = startY + visible * rowHeight;
+    gfx->fillRect(0, usedY, BOARD_SCREEN_W, cfg.matrixHeight - usedY, COL_BG);
+  }
+
   for (int i = 0; i < visible; i++) {
     int y = startY + (i * rowHeight);
     int textY = y + 3;
     FlightEntry &f = list[shown[i]];
+
+    gfx->fillRect(0, y, BOARD_SCREEN_W, rowHeight, COL_BG);
 
     // TIME (x=2)
     gfx->setTextColor(COL_AMBER);
