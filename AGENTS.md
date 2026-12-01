@@ -77,7 +77,7 @@ Grund: HTTPS/TLS benötigt ~40 KB zusammenhängenden Heap. 4-Bit-Farbtiefe gibt 
 | §7 | Demo-Daten (7 Abflüge + 7 Ankünfte für Offline-/Setup-Betrieb) |
 | §8 | AirLabs API-Abruf, JSON-Streaming-Parser, Codeshare-Gruppierung, Airborne-Erkennung |
 | §9 | Pixel-Art-Icons, LED-Matrix-Rendering (`drawBoard`), Scroll-Animation |
-| §10 | Web-Interface (HTML inline, WLAN-Scanner-Dropdown, `/save`, `/switch`) |
+| §10 | Web-Interface (HTML inline, WLAN-Scanner-Dropdown, `/save`, `/switch`, Zeitplan `/schedule` + `/save_schedule`) |
 | §11 | WLAN-Verbindung / Fallback Access-Point, `setup()`, `loop()` |
 
 ---
@@ -216,6 +216,8 @@ Erreichbar unter:
 | `/` | GET | Einstellungsseite mit WLAN-Scanner-Dropdown |
 | `/save` | POST | Einstellungen speichern (WLAN → Neustart, Rest → sofort) |
 | `/switch` | POST | Manuell zwischen DEPARTURES und ARRIVALS umschalten |
+| `/schedule` | GET | Menüpunkt „Zeitplan“: Display-Zeiten pro Wochentag + Home Airport |
+| `/save_schedule` | POST | Zeitplan und Home Airport speichern (Antwort: Redirect auf `/schedule`) |
 
 ### Konfigurierbare Parameter (via Web)
 | Parameter | Typ | Bereich | Standard |
@@ -228,6 +230,11 @@ Erreichbar unter:
 | API-Update-Intervall | Int | 2–60 min | 10 min |
 | LED-Helligkeit | Int | 10–255 | 90 |
 | Codeshare-Anzeige | Bool | 0/1 | 0 (nur Operating) |
+| Zeitplan aktiv (`/schedule`) | Bool | 0/1 | 0 (Display immer an) |
+| Zeitplan je Wochentag (`/schedule`) | Aktiv-Haken + An-/Aus-Uhrzeit | 00:00–23:59 | alle Tage 07:00–23:00 |
+| Home Airport (`/schedule`) | 3-Zeichen | A–Z | leer (Zeitplan gilt in der Zeitzone des angezeigten Flughafens) |
+
+**Zeitplan:** Außerhalb des Zeitfensters ist das Display dunkel (`displayOn = false`: schwarzes Bild, Helligkeit 0, kein Zeichnen) und `updateAllFlightData()` sendet keine API-Anfragen. Aus-Zeit ≤ An-Zeit = Fenster läuft über Mitternacht in den Folgetag; gleiche Zeiten = ganztägig. Die Zeitzone des Zeitplans kommt vom Home Airport (`cfg.homeTz`, einmalig per `/airports` ermittelt, wie `ensureAirportTimezone()`); die Zeitzone des Boards (`cfg.timezone`) bleibt die des angezeigten Flughafens, weil AirLabs nur Ortszeit-Texte liefert.
 
 Alle Einstellungen werden in NVM (`Preferences`, Namespace `airport_cfg`) persistent gespeichert.
 
@@ -252,6 +259,7 @@ Alle Einstellungen werden in NVM (`Preferences`, Namespace `airport_cfg`) persis
 | Web-Requests bedienen | Jede Iteration |
 | Infoschirm ausblenden | Einmalig nach 20 s |
 | DEPARTURES ↔ ARRIVALS wechseln | `cfg.switchSeconds` |
+| Zeitplan auswerten (`scheduleAllowsDisplay()`, Display an/aus) | 1 s |
 | AirLabs API neu abrufen | `cfg.pollMinutes` |
 | Scroll-Animation + Uhrzeit-Update | 90 ms |
 

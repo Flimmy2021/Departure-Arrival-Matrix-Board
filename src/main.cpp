@@ -102,6 +102,12 @@ uint16_t COL_LINE;
 Preferences prefs;
 WebServer server(80);
 
+struct DaySchedule {
+  bool enabled;     // false = ganzer Tag aus
+  uint16_t onMin;   // Display an ab (Minuten seit 0:00)
+  uint16_t offMin;  // Display aus ab; <= onMin: laeuft bis zu dieser Zeit am Folgetag, gleich = ganztaegig
+};
+
 struct BoardConfig {
   String wifiSsid;
   String wifiPass;
@@ -114,6 +120,11 @@ struct BoardConfig {
   bool codeshareMarquee; // false = Operating Only, true = Smooth Marquee
   String timezone;       // POSIX Zeitzone (wird automatisch aus dem Flughafen ermittelt, Standard CET/CEST)
   String tzIata;         // Flughafen, fuer den timezone ermittelt wurde
+  bool scheduleEnabled;  // Zeitplan aktiv: ausserhalb der Zeiten ist das Display aus (keine API-Abrufe)
+  DaySchedule schedule[7]; // 0 = Montag ... 6 = Sonntag
+  String homeIata;       // Home Airport: Standort des Displays, bestimmt die Zeitzone des Zeitplans
+  String homeTz;         // POSIX Zeitzone des Home Airports
+  String homeTzIata;     // Flughafen, fuer den homeTz ermittelt wurde
 } cfg;
 
 struct FlightEntry {
@@ -179,6 +190,9 @@ bool isLiveApiData = false;
 bool apModeActive = false;
 bool animNeeded = false; // wird beim Rendern gesetzt, wenn ein Text scrollen muss
 bool refreshRequested = false; // vom Web-Interface gesetzt, loop() ruft dann die API ab
+bool displayOn = true; // false = laut Zeitplan dunkel: keine Ausgabe, keine API-Abrufe
+unsigned long lastSchedCheckMs = 0;  // letzte Auswertung des Zeitplans
+unsigned long lastHomeTzTryMs = 0;   // letzter Versuch, die Zeitzone des Home Airports zu ermitteln
 String lastApiStatus = "Initialisiere...";
 unsigned long infoUntilMs = 0; // solange millis() darunter liegt, zeigt das Display den Verbindungs-Infoschirm
 String lastClockStr = "";
@@ -311,6 +325,19 @@ void loadConfig() {
   cfg.codeshareMarquee = prefs.getBool("cs_marq", false);
   cfg.timezone = prefs.getString("tz", "CET-1CEST,M3.5.0,M10.5.0/3");
   cfg.tzIata = prefs.getString("tz_iata", "");
+  cfg.scheduleEnabled = prefs.getBool("sch_on", false);
+  for (int i = 0; i < 7; i++) {
+    char key[8];
+    snprintf(key, sizeof(key), "sch_d%d", i);
+    // Standard: 07:00-23:00, alle Tage aktiv
+    const uint32_t packed = prefs.getUInt(key, (1UL << 31) | (420UL << 16) | 1380UL);
+    cfg.schedule[i].enabled = (packed >> 31) & 1;
+    cfg.schedule[i].onMin = (packed >> 16) & 0x7FF;
+    cfg.schedule[i].offMin = packed & 0xFFFF;
+  }
+  cfg.homeIata = prefs.getString("home", "");
+  cfg.homeTz = prefs.getString("home_tz", "");
+  cfg.homeTzIata = prefs.getString("home_tz_iata", "");
   prefs.end();
 
   // Alte Namenscaches (enthielten ungekuerzte Flughafennamen) werden nicht mehr genutzt
@@ -334,6 +361,15 @@ void saveConfig() {
   prefs.putInt("bright", cfg.brightness);
   prefs.putBool("cs_marq", cfg.codeshareMarquee);
   prefs.putString("tz", cfg.timezone);
+  prefs.putBool("sch_on", cfg.scheduleEnabled);
+  for (int i = 0; i < 7; i++) {
+    char key[8];
+    snprintf(key, sizeof(key), "sch_d%d", i);
+    prefs.putUInt(key, ((uint32_t)cfg.schedule[i].enabled << 31) | ((uint32_t)cfg.schedule[i].onMin << 16) | cfg.schedule[i].offMin);
+  }
+  prefs.putString("home", cfg.homeIata);
+  prefs.putString("home_tz", cfg.homeTz);
+  prefs.putString("home_tz_iata", cfg.homeTzIata);
   prefs.end();
 }
 
@@ -1015,6 +1051,56 @@ void ensureAirportTimezone() {
   Serial.printf("Zeitzone fuer %s (%s, %.2f/%.2f): %s\n", cfg.iataCode.c_str(), countryCode.c_str(), lat, lng, posix.c_str());
 }
 
+// Home Airport -> Zeitzone des Standorts (fuer den Zeitplan). Nutzt nach Moeglichkeit die bereits
+// bekannte Zeitzone des angezeigten Flughafens, sonst eine einmalige /airports-Abfrage.
+void ensureHomeTimezone() {
+  if (cfg.homeIata.length() != 3 || cfg.homeTzIata == cfg.homeIata) return;
+  if (cfg.homeIata == cfg.iataCode && cfg.tzIata == cfg.iataCode) {
+    cfg.homeTz = cfg.timezone;
+  } else {
+    String city, name, countryCode;
+    float lat = 0, lng = 0;
+    if (!fetchAirportInfo(cfg.homeIata, city, name, countryCode, lat, lng)) return; // spaeter erneut versuchen
+    cfg.homeTz = posixForAirport(countryCode, lat, lng);
+  }
+  cfg.homeTzIata = cfg.homeIata;
+  saveConfig();
+  Serial.printf("Home Airport %s: Zeitzone %s\n", cfg.homeIata.c_str(), cfg.homeTz.c_str());
+}
+
+// Lokale Zeit am Standort des Displays (Home Airport; ohne Home Airport die Zeitzone des Boards)
+static bool homeLocalTime(struct tm &t) {
+  const time_t now = time(nullptr);
+  if (now < 1700000000) return false; // NTP noch nicht synchron
+  const bool useHome = cfg.homeIata.length() == 3 && cfg.homeTzIata == cfg.homeIata && cfg.homeTz.length() > 0 && cfg.homeTz != cfg.timezone;
+  if (!useHome) {
+    localtime_r(&now, &t);
+    return true;
+  }
+  setenv("TZ", cfg.homeTz.c_str(), 1);
+  tzset();
+  localtime_r(&now, &t);
+  setenv("TZ", cfg.timezone.c_str(), 1);
+  tzset();
+  return true;
+}
+
+// true, wenn das Display laut Zeitplan leuchten soll. Ohne gueltige Uhrzeit bleibt es an.
+bool scheduleAllowsDisplay() {
+  if (!cfg.scheduleEnabled || apModeActive) return true;
+  struct tm t;
+  if (!homeLocalTime(t)) return true;
+  const int wd = (t.tm_wday + 6) % 7; // Montag = 0
+  const int minute = t.tm_hour * 60 + t.tm_min;
+  const DaySchedule &today = cfg.schedule[wd];
+  const DaySchedule &yesterday = cfg.schedule[(wd + 6) % 7];
+  if (today.enabled) {
+    if (today.onMin < today.offMin ? (minute >= today.onMin && minute < today.offMin) : (minute >= today.onMin)) return true;
+  }
+  // Zeitfenster von gestern, das ueber Mitternacht laeuft
+  return yesterday.enabled && yesterday.offMin <= yesterday.onMin && minute < yesterday.offMin;
+}
+
 // Holt die Klarnamen der in resolveCityName() vorgemerkten Flughaefen und speichert sie im NVM.
 // Laeuft erst nach den Flugplan-Abrufen, damit nie zwei TLS-Verbindungen gleichzeitig offen sind.
 
@@ -1054,6 +1140,7 @@ void resolvePendingCities() {
 }
 
 void updateAllFlightData() {
+  if (!displayOn) return; // Display ist laut Zeitplan aus: keine API-Anfragen
   if (WiFi.status() != WL_CONNECTED) {
     if (!isLiveApiData) loadDemoData();
     return;
@@ -1606,7 +1693,7 @@ void drawBoard() {
 }
 
 void renderMatrixDisplay() {
-  if (!gfx) return;
+  if (!gfx || !displayOn) return;
   drawBoard();
   dma_display->flipDMABuffer(); // No-Op ohne Double-Buffering
 }
@@ -1614,6 +1701,36 @@ void renderMatrixDisplay() {
 // ============================================================================
 // 10. WEB-INTERFACE MIT WLAN-SCANNER DROPDOWN & BOARD-EINSTELLUNGEN
 // ============================================================================
+// Gemeinsames Stylesheet der Weboberflaeche (Einstellungen & Zeitplan)
+static const char PAGE_CSS[] = R"rawliteral(
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f1115; color: #f4f4f5; margin: 0; padding: 16px; }
+    .card { max-width: 520px; margin: 0 auto; background: #181a20; border: 1px solid #2b2e38; border-radius: 12px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+    h1 { font-size: 1.2rem; color: #ffbe0b; margin-top: 0; display: flex; justify-content: space-between; align-items: center; }
+    .badge { font-size: 0.75rem; padding: 3px 8px; border-radius: 99px; background: #27272a; color: #39ff14; }
+    .nav { display: flex; gap: 8px; margin-bottom: 14px; }
+    .nav a { flex: 1; text-align: center; padding: 9px; border-radius: 8px; background: #27272a; color: #d4d4d8; text-decoration: none; font-size: 0.85rem; font-weight: 600; }
+    .nav a.on { background: #ffbe0b; color: #000; }
+    label { display: block; font-size: 0.8rem; color: #a1a1aa; margin: 12px 0 4px; font-weight: 600; }
+    input, select { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #3f3f46; background: #09090b; color: #fff; font-size: 0.95rem; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .btn { width: 100%; margin-top: 18px; padding: 12px; border: none; border-radius: 8px; background: #ffbe0b; color: #000; font-weight: 700; font-size: 1rem; cursor: pointer; }
+    .btn-sec { background: #27272a; color: #fff; margin-top: 8px; font-size: 0.85rem; }
+    .banner { background: #14532d; border: 1px solid #22c55e; color: #bbf7d0; padding: 10px; border-radius: 8px; margin-bottom: 14px; font-size: 0.85rem; }
+    .status { font-size: 0.8rem; color: #a1a1aa; margin-top: 12px; text-align: center; }
+    .hint { font-size: 0.78rem; color: #a1a1aa; line-height: 1.4; margin: 6px 0 0; }
+    .day { display: grid; grid-template-columns: 26px 1fr 1fr 1fr; gap: 8px; align-items: center; margin-top: 8px; }
+    .day input[type=checkbox] { width: 20px; height: 20px; padding: 0; }
+    .day span { font-size: 0.9rem; }
+    .chk { display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; }
+    .chk input { width: 20px; height: 20px; padding: 0; }
+    .chk label { margin: 0; font-size: 0.95rem; color: #f4f4f5; }
+)rawliteral";
+
+static String navBar(bool schedulePage) {
+  return String("<div class='nav'><a href='/'") + (schedulePage ? "" : " class='on'") + ">Einstellungen</a><a href='/schedule'" +
+         (schedulePage ? " class='on'" : "") + ">Zeitplan</a></div>";
+}
+
 String buildHtmlPage(const String &scannedOptions, const String &bannerMsg = "") {
   String html = R"rawliteral(
 <!DOCTYPE html>
@@ -1622,19 +1739,7 @@ String buildHtmlPage(const String &scannedOptions, const String &bannerMsg = "")
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ESP32 HUB75 Airport Board</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #0f1115; color: #f4f4f5; margin: 0; padding: 16px; }
-    .card { max-width: 520px; margin: 0 auto; background: #181a20; border: 1px solid #2b2e38; border-radius: 12px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
-    h1 { font-size: 1.2rem; color: #ffbe0b; margin-top: 0; display: flex; justify-content: space-between; align-items: center; }
-    .badge { font-size: 0.75rem; padding: 3px 8px; border-radius: 99px; background: #27272a; color: #39ff14; }
-    label { display: block; font-size: 0.8rem; color: #a1a1aa; margin: 12px 0 4px; font-weight: 600; }
-    input, select { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #3f3f46; background: #09090b; color: #fff; font-size: 0.95rem; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .btn { width: 100%; margin-top: 18px; padding: 12px; border: none; border-radius: 8px; background: #ffbe0b; color: #000; font-weight: 700; font-size: 1rem; cursor: pointer; }
-    .btn-sec { background: #27272a; color: #fff; margin-top: 8px; font-size: 0.85rem; }
-    .banner { background: #14532d; border: 1px solid #22c55e; color: #bbf7d0; padding: 10px; border-radius: 8px; margin-bottom: 14px; font-size: 0.85rem; }
-    .status { font-size: 0.8rem; color: #a1a1aa; margin-top: 12px; text-align: center; }
-  </style>
+  <style>)rawliteral" + String(PAGE_CSS) + R"rawliteral(</style>
 </head>
 <body>
   <div class="card">
@@ -1642,6 +1747,7 @@ String buildHtmlPage(const String &scannedOptions, const String &bannerMsg = "")
 
   html += isLiveApiData ? "LIVE API" : (apModeActive ? "SETUP" : "DEMO");
   html += R"rawliteral(</span></h1>)rawliteral";
+  html += navBar(false);
 
   if (bannerMsg.length() > 0) {
     html += "<div class='banner'>" + htmlEscape(bannerMsg) + "</div>";
@@ -1725,7 +1831,127 @@ String scanWifiDropdownOptions() {
   return opts;
 }
 
+static String minutesToHHMM(int m) {
+  char buf[6];
+  snprintf(buf, sizeof(buf), "%02d:%02d", m / 60, m % 60);
+  return String(buf);
+}
+
+static int hhmmToMinutes(const String &s, int fallback) {
+  if (s.length() != 5 || s[2] != ':') return fallback;
+  const int h = s.substring(0, 2).toInt();
+  const int m = s.substring(3, 5).toInt();
+  return (h < 0 || h > 23 || m < 0 || m > 59) ? fallback : h * 60 + m;
+}
+
+String buildSchedulePage(const String &bannerMsg = "") {
+  static const char *const DAY_NAMES[7] = {"Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"};
+  static const char *const DAY_SHORT[7] = {"Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"};
+
+  String html = R"rawliteral(
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Zeitplan - ESP32 Airport Board</title>
+  <style>)rawliteral" + String(PAGE_CSS) + R"rawliteral(</style>
+</head>
+<body>
+  <div class="card">
+    <h1>✈ Zeitplan <span class="badge">)rawliteral";
+  html += !cfg.scheduleEnabled ? "IMMER AN" : (displayOn ? "DISPLAY AN" : "DISPLAY AUS");
+  html += "</span></h1>";
+  html += navBar(true);
+  if (bannerMsg.length() > 0) html += "<div class='banner'>" + htmlEscape(bannerMsg) + "</div>";
+
+  html += R"rawliteral(
+    <form method="POST" action="/save_schedule">
+      <div class="chk">
+        <input type="checkbox" id="sch_on" name="sch_on" value="1")rawliteral";
+  html += cfg.scheduleEnabled ? " checked" : "";
+  html += R"rawliteral(>
+        <label for="sch_on">Zeitplan aktivieren</label>
+      </div>
+      <p class="hint">Außerhalb der Zeiten ist das Display aus und es werden keine API-Anfragen gesendet.</p>
+
+      <label for="home">Home Airport (IATA) - Standort des Displays, bestimmt die Zeitzone des Zeitplans</label>
+      <input type="text" id="home" name="home" maxlength="3" placeholder="z. B. HAM" value=")rawliteral" + htmlEscape(cfg.homeIata) + R"rawliteral(">
+      <p class="hint">)rawliteral";
+
+  struct tm t;
+  if (cfg.homeIata.length() != 3) {
+    html += "Kein Home Airport: der Zeitplan gilt in der Zeitzone des angezeigten Flughafens.";
+  } else if (cfg.homeTzIata != cfg.homeIata) {
+    html += "Zeitzone wird beim nächsten Online-Abgleich ermittelt.";
+  } else {
+    html += "Zeitzone: " + htmlEscape(cfg.homeTz);
+  }
+  if (homeLocalTime(t)) {
+    char buf[40];
+    snprintf(buf, sizeof(buf), " &middot; jetzt %s %02d:%02d", DAY_SHORT[(t.tm_wday + 6) % 7], t.tm_hour, t.tm_min);
+    html += buf;
+  }
+  html += R"rawliteral(</p>
+
+      <div class="day" style="margin-top:16px"><span></span><span class="hint">Tag</span><span class="hint">Display an</span><span class="hint">Display aus</span></div>)rawliteral";
+
+  for (int i = 0; i < 7; i++) {
+    html += "<div class='day'><input type='checkbox' name='en" + String(i) + "' value='1'" + (cfg.schedule[i].enabled ? " checked" : "") +
+            "><span>" + DAY_NAMES[i] + "</span><input type='time' name='on" + String(i) + "' value='" + minutesToHHMM(cfg.schedule[i].onMin) +
+            "'><input type='time' name='off" + String(i) + "' value='" + minutesToHHMM(cfg.schedule[i].offMin) + "'></div>";
+  }
+
+  html += R"rawliteral(
+      <p class="hint">Haken entfernen = ganzer Tag aus. Aus-Zeit gleich oder vor der An-Zeit: das Display läuft über Mitternacht bis zur Aus-Zeit am Folgetag. Gleiche Zeiten (z. B. 00:00 und 00:00) = ganztägig an.</p>
+      <button type="button" class="btn btn-sec" onclick="copyMon()">Montag auf alle Tage übertragen</button>
+      <button type="submit" class="btn">Speichern &amp; Anwenden</button>
+    </form>
+    <script>
+      function copyMon() {
+        var f = document.forms[0];
+        for (var i = 1; i < 7; i++) {
+          f['en' + i].checked = f.en0.checked;
+          f['on' + i].value = f.on0.value;
+          f['off' + i].value = f.off0.value;
+        }
+      }
+    </script>
+    <div class="status">Status: )rawliteral" + htmlEscape(lastApiStatus) + R"rawliteral(</div>
+  </div>
+</body>
+</html>)rawliteral";
+
+  return html;
+}
+
 void setupWebServer() {
+  server.on("/schedule", HTTP_GET, []() {
+    server.send(200, "text/html", buildSchedulePage(server.hasArg("saved") ? "Zeitplan gespeichert." : ""));
+  });
+
+  server.on("/save_schedule", HTTP_POST, []() {
+    cfg.scheduleEnabled = server.hasArg("sch_on");
+    String home = server.arg("home");
+    home.trim();
+    home.toUpperCase();
+    if (home.length() == 0) {
+      cfg.homeIata = "";
+    } else if (home.length() == 3 && isAlpha(home[0]) && isAlpha(home[1]) && isAlpha(home[2])) {
+      cfg.homeIata = home;
+    }
+    for (int i = 0; i < 7; i++) {
+      cfg.schedule[i].enabled = server.hasArg("en" + String(i));
+      cfg.schedule[i].onMin = hhmmToMinutes(server.arg("on" + String(i)), cfg.schedule[i].onMin);
+      cfg.schedule[i].offMin = hhmmToMinutes(server.arg("off" + String(i)), cfg.schedule[i].offMin);
+    }
+    saveConfig();
+    lastSchedCheckMs = 0;   // Zeitplan sofort neu auswerten
+    lastHomeTzTryMs = 0;    // Zeitzone des Home Airports gleich ermitteln
+    server.sendHeader("Location", "/schedule?saved=1");
+    server.send(303);
+  });
+
   server.on("/", HTTP_GET, []() {
     String options = scanWifiDropdownOptions();
     server.send(200, "text/html", buildHtmlPage(options));
@@ -1766,7 +1992,7 @@ void setupWebServer() {
     if (server.hasArg("poll_min")) cfg.pollMinutes = constrain(server.arg("poll_min").toInt(), 2, 60);
     if (server.hasArg("bright")) {
       cfg.brightness = constrain(server.arg("bright").toInt(), 10, 255);
-      if (dma_display) dma_display->setBrightness8(cfg.brightness);
+      if (dma_display && displayOn) dma_display->setBrightness8(cfg.brightness);
     }
     if (server.hasArg("cs_marq")) cfg.codeshareMarquee = (server.arg("cs_marq") == "1");
 
@@ -1817,6 +2043,25 @@ void connectWifiOrStartAP() {
     }
     apIpStr = WiFi.softAPIP().toString();
     Serial.printf("Setup-WLAN: %s  IP: %s\n", AP_SSID, apIpStr.c_str());
+  }
+}
+
+// Schaltet das Display laut Zeitplan dunkel bzw. wieder ein. Im Dunkeln bleibt das Panel am DMA-Scan
+// (schwarzes Bild, Helligkeit 0), damit keine Zeile stehenbleibt; es gibt weder Zeichnen noch API-Abrufe.
+void setDisplayPower(bool on) {
+  displayOn = on;
+  if (!dma_display) return;
+  if (on) {
+    dma_display->setBrightness8(cfg.brightness);
+    animFrame = 0;
+    lastSwitchMs = millis();
+    lastClockStr = "";
+    refreshRequested = true; // Daten sind veraltet: beim Einschalten sofort neu laden
+    Serial.println("Zeitplan: Display AN");
+  } else {
+    dma_display->clearScreen();
+    dma_display->setBrightness8(0);
+    Serial.println("Zeitplan: Display AUS (keine API-Abrufe)");
   }
 }
 
@@ -1879,8 +2124,16 @@ void setup() {
   setupWebServer();
 
   if (!apModeActive) {
-    updateAllFlightData();
-    infoUntilMs = millis() + 20000UL;
+    // Uhrzeit abwarten, damit der Zeitplan beim Start ausgewertet werden kann
+    for (int i = 0; i < 50 && !isTimeValid(); i++) delay(200);
+    if (!scheduleAllowsDisplay()) {
+      setDisplayPower(false);
+      refreshRequested = false;
+      Serial.println("Start im dunklen Zeitfenster: keine API-Abrufe");
+    } else {
+      updateAllFlightData();
+      infoUntilMs = millis() + 20000UL;
+    }
   }
   renderMatrixDisplay();
 }
@@ -1890,6 +2143,21 @@ void loop() {
 
   unsigned long nowMs = millis();
 
+  // Zeitplan (einmal pro Sekunde); die Zeitzone des Home Airports wird bei Bedarf online ermittelt
+  if (nowMs - lastSchedCheckMs >= 1000 || lastSchedCheckMs == 0) {
+    lastSchedCheckMs = nowMs;
+    if (!apModeActive && WiFi.status() == WL_CONNECTED && cfg.homeIata.length() == 3 && cfg.homeTzIata != cfg.homeIata &&
+        (lastHomeTzTryMs == 0 || nowMs - lastHomeTzTryMs >= 60000UL)) {
+      lastHomeTzTryMs = nowMs ? nowMs : 1;
+      ensureHomeTimezone();
+    }
+    const bool wantOn = scheduleAllowsDisplay();
+    if (wantOn != displayOn) setDisplayPower(wantOn);
+  }
+  if (!displayOn) {
+    delay(20);
+    return;
+  }
   if (infoUntilMs != 0 && nowMs >= infoUntilMs) {
     infoUntilMs = 0;
     lastSwitchMs = nowMs;
