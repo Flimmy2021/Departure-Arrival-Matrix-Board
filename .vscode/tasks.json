@@ -1,0 +1,31 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "PIO: Build",
+      "type": "shell",
+      "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\python.exe",
+      "args": ["-m", "platformio", "run"],
+      "options": { "env": { "PYTHONUTF8": "1" } },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "PIO: Upload",
+      "type": "shell",
+      "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\python.exe",
+      "args": ["-m", "platformio", "run", "-t", "upload", "--upload-port", "COM8"],
+      "options": { "env": { "PYTHONUTF8": "1" } },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "PIO: Serial Monitor",
+      "type": "shell",
+      "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\python.exe",
+      "args": ["-m", "platformio", "device", "monitor", "--port", "COM8"],
+      "options": { "env": { "PYTHONUTF8": "1" } },
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

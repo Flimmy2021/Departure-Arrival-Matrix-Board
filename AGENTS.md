@@ -22,7 +22,7 @@ auf einer kaskadierenden HUB75E-LED-Matrix anzeigt. Die Flugdaten kommen live vo
 |---|---|
 | Mikrocontroller | ESP32 (`esp32dev`) |
 | Displays | **4× HUB75E LED-Matrix-Panel, je 128×64 Pixel** |
-| Anordnung | **2 Spalten × 2 Reihen**, U-Kette (`CHAIN_TOP_LEFT_DOWN`): oben links→rechts aufrecht, unten kopfüber rechts→links |
+| Anordnung | **2 Spalten × 2 Reihen**, U-Kette (`CHAIN_TOP_RIGHT_DOWN`): ESP → oben rechts → oben links → unten links → unten rechts, obere Reihe aufrecht, untere kopfüber |
 | Gesamtauflösung | **256×128 Pixel** |
 | Sichtbare Flugzeilen | 7 Einträge gleichzeitig |
 
@@ -303,7 +303,7 @@ In `CITY_LOOKUP[]` in §5 eintragen:
 
 ### Panel-Anordnung (aktuell 256×128, U-Form)
 1. `BOARD_PANEL_ROWS` = `2`, `BOARD_PANEL_COLS` = `2`, `BOARD_PANEL_CHAIN` = `4`
-2. `BOARD_CHAIN_TYPE` = `CHAIN_TOP_LEFT_DOWN` (untere Reihe kopfüber). Alle Panels aufrecht wäre `CHAIN_TOP_LEFT_DOWN_ZZ`
+2. `BOARD_CHAIN_TYPE` = `CHAIN_TOP_RIGHT_DOWN` (untere Reihe kopfüber). Alle Panels aufrecht wäre `CHAIN_TOP_RIGHT_DOWN_ZZ`
 3. `cfg.matrixHeight` kommt aus `BOARD_SCREEN_H` → 128 → 7-Zeilen-Layout
 
 ### Timing-Konstanten anpassen

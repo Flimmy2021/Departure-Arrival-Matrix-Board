@@ -52,10 +52,10 @@ static const char *API_KEY_PLACEHOLDER = "DEIN_AIRLABS_API_KEY_HIER";
 #define BOARD_SCREEN_W (BOARD_PANEL_RES_X * BOARD_PANEL_COLS)  // 256
 #define BOARD_SCREEN_H (BOARD_PANEL_RES_Y * BOARD_PANEL_ROWS)  // 128
 
-// Serpentine / U-Form: Kette startet oben links und laeuft nach rechts,
-// die untere Reihe ist 180 Grad gedreht (ueber Kopf) und laeuft zurueck nach links.
-// CHAIN_TOP_LEFT_DOWN_ZZ waere Zickzack (alle Panels aufrecht, langes Rueckkabel).
-#define BOARD_CHAIN_TYPE CHAIN_TOP_LEFT_DOWN
+// Serpentine / U-Form: ESP -> oben rechts -> oben links -> unten links -> unten rechts.
+// Die obere Reihe ist aufrecht, die untere Reihe ist 180 Grad gedreht (ueber Kopf).
+// Bei Zickzack-Verkabelung (alle Panels aufrecht) CHAIN_TOP_RIGHT_DOWN_ZZ verwenden.
+#define BOARD_CHAIN_TYPE CHAIN_TOP_RIGHT_DOWN
 
 // 1 = Double-Buffering (flackerfrei, braucht viel DMA-RAM -> nur ESP32-S3 empfohlen)
 #ifndef BOARD_DOUBLE_BUFFER
