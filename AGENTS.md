@@ -178,9 +178,9 @@ Y=31..127 : 7 Flugzeilen à 14 px Höhe
 ### Spalten-X-Positionen (beide Auflösungen)
 | Spalte | X-Pixel |
 |---|---|
-| TIME | 2 |
-| FLIGHT | 36 (40 px breit) |
-| DEST / FROM | 80 (82 px breit; Kopf „DESTINATION“ / „FROM“) |
+| TIME | Wert 2; Kopf 5 (mittig über der Uhrzeit) |
+| FLIGHT | Wert 36 (40 px breit); Kopf 38 (mittig über Flugnummer inkl. Codeshare-Punkt) |
+| DEST / FROM | Werte 86 (76 px breit); Kopf „DESTINATION“ 86, „FROM“ 107 (mittig zwischen FLIGHT und BELT) |
 | GATE / BELT | Kopf 164 (GATE 165), Werte: Gate 168, Belt 171 (linksbündig, mittig unter dem Kopf) |
 | STATUS | rechtsbündig bis 255 |
 

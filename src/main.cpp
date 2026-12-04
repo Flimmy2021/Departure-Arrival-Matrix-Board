@@ -1629,7 +1629,7 @@ void drawBoard() {
 
   // --------------------------------------------------------------------------
   // 2. SPALTENKOEPFE (nur bei 256x128 Hoehe sichtbar)
-  //    Spalten-X: TIME=2, FLIGHT=36, DEST=78, GATE/BELT=164, STATUS=214
+  //    Kopf-X: TIME=5, FLIGHT=38, DEST=86 (wie die Staedte) / FROM=107 (mittig zwischen FLIGHT und BELT), GATE=165 / BELT=164, STATUS=214
   // --------------------------------------------------------------------------
   int startY = 20;
   int rowHeight = 15;
@@ -1639,11 +1639,13 @@ void drawBoard() {
     gfx->fillRect(0, 19, BOARD_SCREEN_W, 10, COL_HEADER_BG);
     gfx->drawFastHLine(0, 29, BOARD_SCREEN_W, COL_LINE);
     gfx->setTextColor(COL_DIM);
-    gfx->setCursor(2, 21);
+    // Koepfe mittig ueber ihren Werten: Uhrzeit (x=2..31), Flugnummer inkl. Codeshare-Punkt (x=36..75),
+    // DEST/FROM mittig zwischen FLIGHT und GATE/BELT; GATE/BELT und STATUS wie die Werte darunter
+    gfx->setCursor(5, 21);
     gfx->print("TIME");
-    gfx->setCursor(36, 21);
+    gfx->setCursor(38, 21);
     gfx->print("FLIGHT");
-    gfx->setCursor(80, 21);
+    gfx->setCursor(showDepartures ? 86 : 107, 21);
     gfx->print(showDepartures ? "DESTINATION" : "FROM");
     gfx->setCursor(showDepartures ? 165 : 164, 21);
     gfx->print(showDepartures ? "GATE" : "BELT");
@@ -1737,8 +1739,8 @@ void drawBoard() {
       }
     }
 
-    // DEST / FROM (x=80, maxW=82px - Pause & Scroll bei PALMA DE MALLORCA)
-    drawClippedCellText(80, textY, 82, f.cityName, COL_AMBER, true);
+    // DEST / FROM (x=86 wie der Kopf, maxW=76px - Pause & Scroll bei PALMA DE MALLORCA)
+    drawClippedCellText(86, textY, 76, f.cityName, COL_AMBER, true);
 
     // GATE (Abflug) x=168, BELT (Ankunft) x=171: je linksbuendig und mittig unter dem Spaltenkopf
     // Abflug-Gates haben dieselbe Farbe wie die Gepaeckbaender der Ankunftstafel
