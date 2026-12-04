@@ -130,6 +130,7 @@ struct FlightEntry {
 
 - Verbindung: **HTTPS ohne Zertifikats-Pinning** (`client.setInsecure()`)
 - Maximale Flugeinträge im RAM: **12 pro Richtung** (`MAX_FLIGHTS`)
+- **Free-Key-Limit / Zusatzabruf:** Ein Free-Key liefert pro Schedules-Abruf nur die ersten ~100 Einträge (kein `offset`-Blättern, `limit` bringt nichts). Bei großen Flughäfen (z. B. FRA, ~900 Flüge/Tag) sind das fast nur schon gestartete/gelandete Flüge, die herausgefiltert werden. `fetchAirLabsPaged()` macht deshalb bei ≥ `API_FULL_PAGE_ITEMS` Einträgen und < `MAX_FLIGHTS` kommenden Flügen einen Zusatzabruf mit `airline_iata=` der `API_TOP_AIRLINES` (4) häufigsten Airlines der ersten Antwort und ergänzt die Liste. Das kostet bis zu 2 Anfragen je Richtung.
 - ArduinoJson-Filter reduziert JSON auf benötigte Felder (~3× kleinere Antwort)
 - Streaming-Parser via `WaitingStream`-Klasse (verhindert vorzeitiges EOF bei TLS-Pausen)
 - Bis zu **3 Wiederholungsversuche** pro API-Abruf (TLS schlägt direkt nach WLAN-Start gelegentlich fehl)
@@ -292,7 +293,7 @@ Departure-Arrival-Matrix-Board/
 - **ArduinoJson-Kompatibilität:** Code unterstützt v6 (`DynamicJsonDocument`) und v7 (`JsonDocument`) via `#if`.
 - **IATA-Städtenamen:** Fest codierte Tabelle `CITY_LOOKUP` (~250 Einträge). Unbekannte Codes werden einmalig per AirLabs `/airports` nachgeschlagen (Free-Tarif liefert nur `name`, `lat`, `lng`, `country_code`), gekürzt (ohne „International“/„Airport“, meist nur erstes Wort) und im NVM (Namespace `airport_city_v3`) gemerkt.
 - **Zeitzone:** AirLabs liefert im Free-Tarif nur Ortszeit-Texte (keine `*_ts`/`*_utc`-Felder). Die Zeitzone des Boards wird deshalb automatisch zum eingestellten Flughafen gesetzt (`ensureAirportTimezone()`: Ländercode + Koordinaten → POSIX-String, im NVM als `tz`/`tz_iata` gespeichert). Ohne das passen Uhrzeit und Start-/Landezeit-Regeln nicht (z. B. BKK bei CET). Standard ist `CET-1CEST,M3.5.0,M10.5.0/3`.
-- **API-Kontingent:** Ein Free-Key hat 1000 Anfragen pro Monat; jeder Abruf nutzt 3 Anfragen (dep, arr, flights).
+- **API-Kontingent:** Ein Free-Key hat 1000 Anfragen pro Monat; jeder Abruf nutzt 3 Anfragen (dep, arr, flights). AirLabs liefert das Restkontingent in jeder Antwort unter `request.key` (`limits_total` = verbleibende Anfragen, `limits_by_month`, `expired`); es wird in `parseApiQuota()` ausgelesen und auf dem Infoschirm nach dem Start als „QUOTA“ angezeigt.
 
 ---
 

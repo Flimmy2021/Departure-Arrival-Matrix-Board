@@ -481,7 +481,7 @@ class WaitingStream : public Stream {
 };
 
 // Kontingent des API-Keys: AirLabs liefert es in jeder Antwort unter request.key mit
-int apiQuotaUsed = -1;      // limits_total (-1 = noch unbekannt)
+int apiQuotaUsed = -1;      // limits_total = VERBLEIBENDE Anfragen (-1 = noch unbekannt)
 int apiQuotaLimit = 0;      // limits_by_month
 String apiKeyExpiry = "";   // "DD.MM." aus request.key.expired
 
@@ -497,7 +497,16 @@ static void parseApiQuota(const String &s) {
   }
 }
 
-bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetCount) {
+// Free-Keys liefern pro Abruf nur die ersten ~100 Eintraege und erlauben kein offset-Blaettern. Bei grossen
+// Flughaefen (z.B. FRA, ~900 Fluege) liegen darin fast nur schon gestartete/gelandete Fluege.
+// Dann werden gezielt die haeufigsten Airlines (airline_iata-Filter) nachgeladen, die auch kommende Fluege enthalten.
+#define API_FULL_PAGE_ITEMS 50 // ab so vielen Eintraegen gilt die Antwort als moeglicherweise abgeschnitten
+#define API_TOP_AIRLINES 4     // Anzahl der Airlines fuer den Zusatzabruf
+
+// airlines leer: normaler Abruf, beginnt die Liste neu. Sonst Zusatzabruf nur dieser Airlines (z.B. "LH,UA"), ergaenzt die Liste.
+// pageItems = Anzahl gelieferter Fluege, topAirlines = haeufigste Airline-Codes der Antwort (kommagetrennt).
+bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetCount, const String &airlines = "", int *pageItems = nullptr,
+                          String *topAirlines = nullptr) {
   String key = cfg.apiKey;
   key.trim();
   if (key.length() < 10 || key == API_KEY_PLACEHOLDER) {
@@ -513,9 +522,10 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
   http.setTimeout(10000);
   String param = isDeparture ? "dep_iata=" : "arr_iata=";
   // _fields: nur die benoetigten Felder abrufen (Antwort wird ca. 3x kleiner, schont RAM und TLS-Verbindung)
-  String url = "https://airlabs.co/api/v9/schedules?" + param + cfg.iataCode + "&api_key=" + key +
-               "&_fields=flight_iata,cs_flight_iata,dep_iata,arr_iata,dep_gate,arr_gate,arr_baggage,dep_time,arr_time,"
-               "dep_estimated,arr_estimated,dep_actual,arr_actual,dep_time_ts,arr_time_ts,dep_actual_ts,arr_actual_ts,status,delayed,dep_delayed,arr_delayed";
+  String url = "https://airlabs.co/api/v9/schedules?" + param + cfg.iataCode + "&api_key=" + key;
+  if (airlines.length() > 0) url += "&airline_iata=" + airlines;
+  url += "&_fields=flight_iata,cs_flight_iata,dep_iata,arr_iata,dep_gate,arr_gate,arr_baggage,dep_time,arr_time,"
+         "dep_estimated,arr_estimated,dep_actual,arr_actual,dep_time_ts,arr_time_ts,dep_actual_ts,arr_actual_ts,status,delayed,dep_delayed,arr_delayed";
 
   if (!http.begin(client, url)) {
     lastApiStatus = "HTTPS Verbindung fehlgeschlagen";
@@ -539,15 +549,29 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
   time(&now);
   const bool timeValid = isTimeValid();
   int itemsTotal = 0;
-  targetCount = 0;
+  if (airlines.length() == 0) targetCount = 0;
+
+  // Haeufigkeit der Airline-Codes (erste 2 Zeichen der Flugnummer) fuer den Zusatzabruf
+  char carrierCode[16][3] = {};
+  int carrierCount[16] = {};
+  int carrierN = 0;
 
   // Verarbeitet einen einzelnen Flug-Eintrag (Filterung, Codeshare-Gruppierung, Statusermittlung)
   auto processItem = [&](JsonObject item) {
+    itemsTotal++;
     const char *fIataRaw = item["flight_iata"] | "";
     String fIata(fIataRaw);
     fIata.trim();
     if (fIata.length() == 0) return;
-    itemsTotal++;
+    if (fIata.length() >= 2) {
+      int ci = 0;
+      while (ci < carrierN && strncmp(carrierCode[ci], fIata.c_str(), 2) != 0) ci++;
+      if (ci == carrierN && carrierN < 16) {
+        strncpy(carrierCode[carrierN], fIata.c_str(), 2);
+        carrierN++;
+      }
+      if (ci < carrierN) carrierCount[ci]++;
+    }
 
     String status(item["status"] | "scheduled");
     status.toLowerCase();
@@ -769,7 +793,21 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
     lastApiStatus = "JSON Parse Fehler " + parseErrText;
     return false;
   }
-  if (itemsTotal == 0) {
+  if (pageItems) *pageItems = itemsTotal;
+  if (topAirlines) {
+    *topAirlines = "";
+    for (int n = 0; n < API_TOP_AIRLINES; n++) {
+      int best = -1;
+      for (int i = 0; i < carrierN; i++) {
+        if (carrierCount[i] > 0 && (best < 0 || carrierCount[i] > carrierCount[best])) best = i;
+      }
+      if (best < 0) break;
+      if (topAirlines->length() > 0) *topAirlines += ",";
+      *topAirlines += carrierCode[best];
+      carrierCount[best] = 0;
+    }
+  }
+  if (itemsTotal == 0 && airlines.length() == 0) {
     lastApiStatus = "Leere API-Antwort";
     return false;
   }
@@ -792,6 +830,19 @@ bool fetchAirLabsEndpoint(bool isDeparture, FlightEntry *targetArr, int &targetC
   }
   Serial.printf("AirLabs %s: %d Fluege empfangen, %d angezeigt, Uhrzeit gueltig=%d\n", isDeparture ? "dep" : "arr", itemsTotal, targetCount, timeValid);
   lastApiStatus = "Live OK (" + cfg.iataCode + ")";
+  return true;
+}
+
+// Normaler Abruf; bei moeglicherweise abgeschnittener Antwort ohne genug kommende Fluege folgt ein Zusatzabruf
+// der haeufigsten Airlines. Ein Fehler beim Zusatzabruf behaelt die bereits geladenen Fluege.
+bool fetchAirLabsPaged(bool isDeparture, FlightEntry *targetArr, int &targetCount) {
+  int pageItems = 0;
+  String top;
+  if (!fetchAirLabsEndpoint(isDeparture, targetArr, targetCount, "", &pageItems, &top)) return false;
+  if (pageItems >= API_FULL_PAGE_ITEMS && targetCount < MAX_FLIGHTS && top.length() > 0) {
+    Serial.printf("AirLabs %s: nur %d kommende Fluege, Zusatzabruf Airlines %s\n", isDeparture ? "dep" : "arr", targetCount, top.c_str());
+    if (!fetchAirLabsEndpoint(isDeparture, targetArr, targetCount, top)) lastApiStatus = "Live OK (" + cfg.iataCode + ")";
+  }
   return true;
 }
 
@@ -1178,8 +1229,8 @@ void updateAllFlightData() {
       Serial.printf("API: Wiederholung %d (Abflug ok=%d, Ankunft ok=%d)\n", attempt, okDep, okArr);
       delay(2000);
     }
-    if (!okDep) okDep = fetchAirLabsEndpoint(true, depFlights, depCount);
-    if (!okArr) okArr = fetchAirLabsEndpoint(false, arrFlights, arrCount);
+    if (!okDep) okDep = fetchAirLabsPaged(true, depFlights, depCount);
+    if (!okArr) okArr = fetchAirLabsPaged(false, arrFlights, arrCount);
   }
 
   if (okDep) markAirborneDepartures();
@@ -1193,7 +1244,7 @@ void updateAllFlightData() {
     // Bei kurzzeitigem Fehler bleiben bereits geladene Live-Daten stehen
     if (!isLiveApiData) loadDemoData();
   }
-  Serial.printf("API: %s | live=%d | dep=%d arr=%d | Kontingent %d/%d, Key bis %s | Heap frei %u\n", lastApiStatus.c_str(), isLiveApiData, depCount, arrCount,
+  Serial.printf("API: %s | live=%d | dep=%d arr=%d | Kontingent verbleibend %d/%d, Key bis %s | Heap frei %u\n", lastApiStatus.c_str(), isLiveApiData, depCount, arrCount,
                 apiQuotaUsed, apiQuotaLimit, apiKeyExpiry.c_str(), ESP.getFreeHeap());
 }
 
@@ -1489,11 +1540,11 @@ void drawBoard() {
     String ip = WiFi.localIP().toString();
     const char *labels[5] = {"WIFI", "IP", "WEB", "API", "QUOTA"};
     String quota = apiQuotaUsed >= 0 && apiQuotaLimit > 0
-                       ? String(apiQuotaUsed) + " / " + String(apiQuotaLimit) + " USED" +
+                       ? String(apiQuotaUsed) + " / " + String(apiQuotaLimit) + " LEFT" +
                              (apiKeyExpiry.length() > 0 ? "  KEY ENDS " + apiKeyExpiry : String(""))
                        : String("UNKNOWN");
     String values[5] = {cfg.wifiSsid, ip, "http://" + ip, lastApiStatus, quota};
-    uint16_t quotaCol = (apiQuotaLimit > 0 && apiQuotaUsed >= apiQuotaLimit * 9 / 10) ? COL_RED : COL_DIM;
+    uint16_t quotaCol = (apiQuotaLimit > 0 && apiQuotaUsed >= 0 && apiQuotaUsed <= apiQuotaLimit / 10) ? COL_RED : COL_DIM;
     uint16_t colors[5] = {COL_CYAN, COL_GREEN, COL_GREEN, isLiveApiData ? COL_GREEN : COL_RED, quotaCol};
     for (int i = 0; i < 5; i++) {
       gfx->setTextColor(COL_AMBER);
